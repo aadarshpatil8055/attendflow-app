@@ -150,13 +150,13 @@ SLOTS_CONFIG = [
         "tag": "CLASS ANNOUNCEMENTS",
         "title": "Editable Class Notice Mailer",
         "summary": (
-            "Write or edit a custom notice and email it to students in the"
-            " currently selected class."
+            "Write or edit a custom notice and email it to one selected class"
+            " or all classes at once."
         ),
         "points": [
             (
-                "Targets only the active class roster so notices stay separated"
-                " by class."
+                "Send to a single selected class or use Select All Classes to"
+                " mail every class at once."
             ),
             (
                 "Edit the notice subject and message freely before sending each"
@@ -862,7 +862,7 @@ def dispatch_defaulter_emails(
 def send_class_notice_emails(
     notice_subject: str,
     notice_body: str,
-    class_obj: dict,
+    target_classes: list[dict],
 ) -> tuple[int, int, list[str]]:
   sent_ok = 0
   sent_fail = 0
@@ -872,72 +872,100 @@ def send_class_notice_emails(
   app_password = str(st.session_state.get("teacher_app_password", "")).strip()
 
   if not sender_email or not app_password:
+    total_students = sum(
+        len(c.get("students") or [])
+        for c in target_classes
+        if isinstance(c, dict)
+    )
     return (
         0,
-        len(class_obj.get("students", [])),
+        total_students,
         [
             "Missing Teacher Gmail or Gmail App Password. Please sign in with"
             " your Gmail App Password first."
         ],
     )
 
-  class_name = str(class_obj.get("name", "Class")).strip()
   today_str = str(date.today())
-  students_list = [
-      s for s in (class_obj.get("students") or []) if isinstance(s, dict)
-  ]
 
-  for idx, student in enumerate(students_list):
-    s_name = str(student.get("name", "Student")).strip()
-    s_roll = str(student.get("roll_no", idx + 101)).strip()
-    s_email = str(student.get("email") or "").strip()
+  try:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
+      smtp.starttls()
+      smtp.login(sender_email, app_password.replace(" ", ""))
 
-    if not s_email or "@" not in s_email:
-      sent_fail += 1
-      errors.append(f"{s_name} (Roll {s_roll}): missing or invalid email")
-      continue
+      for class_obj in target_classes:
+        if not isinstance(class_obj, dict):
+          continue
+        class_name = str(class_obj.get("name", "Class")).strip()
+        class_ok = 0
+        class_fail = 0
+        students_list = [
+            s
+            for s in (class_obj.get("students") or [])
+            if isinstance(s, dict)
+        ]
 
-    replacements = {
-        "name": s_name,
-        "class_name": class_name,
-        "roll_no": s_roll,
-        "date": today_str,
-    }
-    personalized_subj = str(notice_subject)
-    personalized_body = str(notice_body)
-    for k, v in replacements.items():
-      personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
-      personalized_body = personalized_body.replace(f"{{{k}}}", v)
+        for idx, student in enumerate(students_list):
+          s_name = str(student.get("name", "Student")).strip()
+          s_roll = str(student.get("roll_no", idx + 101)).strip()
+          s_email = str(student.get("email") or "").strip()
 
-    try:
-      msg = EmailMessage()
-      msg["Subject"] = personalized_subj
-      msg["From"] = sender_email
-      msg["To"] = s_email
-      msg.set_content(personalized_body)
+          if not s_email or "@" not in s_email:
+            sent_fail += 1
+            class_fail += 1
+            errors.append(
+                f"[{class_name}] {s_name} (Roll {s_roll}): missing or invalid"
+                " email"
+            )
+            continue
 
-      with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
-        smtp.starttls()
-        smtp.login(sender_email, app_password.replace(" ", ""))
-        smtp.send_message(msg)
-      sent_ok += 1
-    except Exception as exc:
-      sent_fail += 1
-      errors.append(f"{s_name} ({s_email}): {exc}")
+          replacements = {
+              "name": s_name,
+              "class_name": class_name,
+              "roll_no": s_roll,
+              "date": today_str,
+          }
+          personalized_subj = str(notice_subject)
+          personalized_body = str(notice_body)
+          for k, v in replacements.items():
+            personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
+            personalized_body = personalized_body.replace(f"{{{k}}}", v)
 
-  st.session_state.dispatch_history.insert(
-      0,
-      {
-          "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
-          "class_name": class_name,
-          "period": f"Notice on {today_str}",
-          "trigger": f"Class Notice: {str(notice_subject).strip()[:40]}",
-          "cutoff": f"{class_obj.get('threshold', 75)}%",
-          "sent": int(sent_ok),
-          "failed": int(sent_fail),
-          "defaulters_notified": f"Class Notice to {class_name}",
-      },
-  )
+          try:
+            msg = EmailMessage()
+            msg["Subject"] = personalized_subj
+            msg["From"] = sender_email
+            msg["To"] = s_email
+            msg.set_content(personalized_body)
+            smtp.send_message(msg)
+            sent_ok += 1
+            class_ok += 1
+          except Exception as exc:
+            sent_fail += 1
+            class_fail += 1
+            errors.append(f"[{class_name}] {s_name} ({s_email}): {exc}")
+
+        st.session_state.dispatch_history.insert(
+            0,
+            {
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "class_name": class_name,
+                "period": f"Notice on {today_str}",
+                "trigger": f"Class Notice: {str(notice_subject).strip()[:40]}",
+                "cutoff": f"{class_obj.get('threshold', 75)}%",
+                "sent": int(class_ok),
+                "failed": int(class_fail),
+                "defaulters_notified": f"Class Notice to {class_name}",
+            },
+        )
+  except Exception as smtp_exc:
+    total_students = sum(
+        len(c.get("students") or [])
+        for c in target_classes
+        if isinstance(c, dict)
+    )
+    return 0, total_students, [f"Gmail SMTP connection failed: {smtp_exc}"]
+
   save_persistent_data()
   return sent_ok, sent_fail, errors
 
@@ -2580,88 +2608,161 @@ elif st.session_state.current_view == "slot_4":
 # SUB-PAGE 5: EDITABLE CLASS NOTICE MAILER
 # ------------------------------------------
 elif st.session_state.current_view == "slot_5":
+  classes_map: dict[str, dict] = st.session_state.classes
+  all_class_ids = list(classes_map.keys())
+  notice_sel_key = "slot5_selected_class_ids"
+
+  if notice_sel_key not in st.session_state:
+    st.session_state[notice_sel_key] = [active_cls["id"]]
+  else:
+    st.session_state[notice_sel_key] = [
+        cid for cid in st.session_state[notice_sel_key] if cid in classes_map
+    ]
+    if not st.session_state[notice_sel_key] and all_class_ids:
+      st.session_state[notice_sel_key] = [active_cls["id"]]
+
   with st.container(border=True):
-    st.subheader(f"Editable Class Notice — {active_cls['name']}")
+    st.subheader("Editable Class Notice — Single Class or All Classes")
     st.caption(
-        "Type or edit any notice below and send it to students registered in"
-        f" **{active_cls['name']}**. Optional placeholders: "
+        "Send an editable notice to one selected class or click **Select All"
+        " Classes** to email all classes at once. Placeholders: "
         "`{name}`, `{class_name}`, `{roll_no}`, `{date}`."
     )
 
+    sel_col1, sel_col2, sel_col3 = st.columns(
+        [2.4, 1.0, 1.0], vertical_alignment="bottom"
+    )
+    with sel_col1:
+      chosen_class_ids = st.multiselect(
+          "Target Class(es)",
+          options=all_class_ids,
+          format_func=lambda cid: (
+              f"{classes_map[cid]['name']}"
+              f" ({len(classes_map[cid].get('students') or [])} students)"
+          ),
+          key=notice_sel_key,
+      )
+    with sel_col2:
+      if st.button(
+          "☑️ Select All Classes",
+          key="slot5_select_all_btn",
+          use_container_width=True,
+      ):
+        st.session_state[notice_sel_key] = list(all_class_ids)
+        st.rerun()
+    with sel_col3:
+      if st.button(
+          "🎯 Active Class Only",
+          key="slot5_active_only_btn",
+          use_container_width=True,
+      ):
+        st.session_state[notice_sel_key] = [active_cls["id"]]
+        st.rerun()
+
+    selected_class_objs = [
+        classes_map[cid] for cid in chosen_class_ids if cid in classes_map
+    ]
+    total_target_students = sum(
+        len(c.get("students") or []) for c in selected_class_objs
+    )
     valid_recipients = [
-        s
-        for s in class_students
+        (c, s)
+        for c in selected_class_objs
+        for s in (c.get("students") or [])
         if isinstance(s, dict) and "@" in str(s.get("email") or "").strip()
     ]
+
+    target_summary_label = (
+        "All Classes"
+        if len(selected_class_objs) == len(all_class_ids) and len(all_class_ids) > 1
+        else (
+            ", ".join(c["name"] for c in selected_class_objs)
+            if selected_class_objs
+            else "None"
+        )
+    )
+
     st.info(
-        f"Active Class: **{active_cls['name']}** • Total Students:"
-        f" **{len(class_students)}** • Valid Email Recipients:"
+        f"Targets: **{target_summary_label}** • Class(es):"
+        f" **{len(selected_class_objs)}** • Total Students:"
+        f" **{total_target_students}** • Valid Email Recipients:"
         f" **{len(valid_recipients)}**"
     )
 
-    with st.expander("Preview Recipients in This Class", expanded=False):
-      if class_students:
+    with st.expander("Preview Recipients Across Selected Class(es)", expanded=False):
+      if valid_recipients or total_target_students > 0:
+        preview_rows = []
+        for c in selected_class_objs:
+          for i, s in enumerate(c.get("students") or []):
+            if not isinstance(s, dict):
+              continue
+            preview_rows.append({
+                "Class": c["name"],
+                "Roll No": str(s.get("roll_no", i + 101)).strip(),
+                "Name": str(s.get("name", "Student")).strip(),
+                "Email": str(s.get("email") or "").strip(),
+            })
         st.dataframe(
-            pd.DataFrame([
-                {
-                    "Roll No": str(s.get("roll_no", i + 101)).strip(),
-                    "Name": str(s.get("name", "Student")).strip(),
-                    "Email": str(s.get("email") or "").strip(),
-                }
-                for i, s in enumerate(class_students)
-                if isinstance(s, dict)
-            ]),
+            pd.DataFrame(preview_rows),
             use_container_width=True,
             hide_index=True,
         )
       else:
         st.warning(
-            f"No students found in **{active_cls['name']}**. Add students in"
-            " Slot 03 first."
+            "No students found in the selected class(es). Add students in Slot"
+            " 03 first."
         )
+
+    default_subj = (
+        f"Notice for All Classes ({date.today()})"
+        if len(selected_class_objs) > 1
+        else f"Notice for {active_cls['name']} ({date.today()})"
+    )
+    default_body = (
+        "Dear Parent / Student,\n\n"
+        "Here is an important notice for {class_name}:\n\n"
+        "[Write your notice here]\n\n"
+        "Regards,\nClass Teacher"
+    )
 
     notice_subject = st.text_input(
         "Notice Subject (Editable)",
-        value=f"Notice for {active_cls['name']} ({date.today()})",
-        key=f"notice_subject_input_{active_cls['id']}",
+        value=default_subj,
+        key="notice_subject_input_multi",
     )
     notice_body = st.text_area(
         "Notice Message (Editable)",
-        value=(
-            f"Dear Parent / Student,\n\n"
-            f"Here is an important notice for {active_cls['name']}:\n\n"
-            f"[Write your notice here]\n\n"
-            f"Regards,\nClass Teacher"
-        ),
+        value=default_body,
         height=180,
-        key=f"notice_body_input_{active_cls['id']}",
+        key="notice_body_input_multi",
     )
 
     if st.button(
-        f"📢 Send Editable Notice to {active_cls['name']} ({len(valid_recipients)} recipient(s))",
+        f"📢 Send Editable Notice to {len(selected_class_objs)} Class(es)"
+        f" ({len(valid_recipients)} recipient(s))",
         type="primary",
-        key=f"send_class_notice_btn_{active_cls['id']}",
-        disabled=len(valid_recipients) == 0,
+        key="send_class_notice_btn_multi",
+        disabled=(len(selected_class_objs) == 0 or len(valid_recipients) == 0),
         use_container_width=True,
     ):
       if not notice_subject.strip() or not notice_body.strip():
         st.warning("Please enter both a notice subject and notice message.")
       else:
-        with st.spinner(f"Sending notice to {active_cls['name']}..."):
+        with st.spinner(f"Sending notice to {len(selected_class_objs)} class(es)..."):
           ok, fail, errs = send_class_notice_emails(
               notice_subject=notice_subject.strip(),
               notice_body=notice_body.strip(),
-              class_obj=active_cls,
+              target_classes=selected_class_objs,
           )
         if ok > 0:
           st.success(
-              f"Sent notice to {ok} recipient(s) in {active_cls['name']}"
-              f" ({fail} skipped/failed)."
+              f"Sent notice to {ok} recipient(s) across"
+              f" {len(selected_class_objs)} class(es) ({fail} skipped/failed)."
           )
         else:
           st.error(
               f"Could not send notice ({fail} failed). Check your Gmail App"
               " Password and student emails."
           )
-        for err_msg in errs[:5]:
+        for err_msg in errs[:8]:
           st.warning(err_msg)
