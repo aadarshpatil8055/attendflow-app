@@ -1,11 +1,13 @@
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
 import smtplib
+from cryptography.fernet import Fernet, InvalidToken
 import pandas as pd
 import streamlit as st
 
@@ -15,6 +17,7 @@ except Exception:
   psycopg = None
 
 STATE_FILE = Path("teacher_portal_data.json")
+LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
 
 DEFAULT_STUDENTS_CLASS_1 = [
     {
@@ -171,13 +174,87 @@ SLOTS_CONFIG = [
 ]
 
 
-def get_database_url() -> str:
+def get_secret_or_env(key_name: str) -> str:
   try:
-    if "DATABASE_URL" in st.secrets and str(st.secrets["DATABASE_URL"]).strip():
-      return str(st.secrets["DATABASE_URL"]).strip()
+    if key_name in st.secrets and str(st.secrets[key_name]).strip():
+      return str(st.secrets[key_name]).strip()
   except Exception:
     pass
-  return str(os.environ.get("DATABASE_URL", "")).strip()
+  return str(os.environ.get(key_name, "")).strip()
+
+
+def get_database_url() -> str:
+  return get_secret_or_env("DATABASE_URL")
+
+
+def get_fernet() -> Fernet:
+  explicit_key = get_secret_or_env("APP_ENCRYPTION_KEY")
+  if explicit_key:
+    try:
+      return Fernet(explicit_key.encode("utf-8"))
+    except Exception:
+      pass
+
+  db_url = get_database_url()
+  if db_url:
+    derived = base64.urlsafe_b64encode(
+        hashlib.sha256(f"attendflow-app-pw:{db_url}".encode("utf-8")).digest()
+    )
+    return Fernet(derived)
+
+  if not LOCAL_KEY_FILE.exists():
+    try:
+      LOCAL_KEY_FILE.write_bytes(Fernet.generate_key())
+    except Exception:
+      pass
+
+  if LOCAL_KEY_FILE.exists():
+    try:
+      return Fernet(LOCAL_KEY_FILE.read_bytes().strip())
+    except Exception:
+      pass
+
+  fallback_seed = hashlib.sha256(b"attendflow-local-fallback-key").digest()
+  return Fernet(base64.urlsafe_b64encode(fallback_seed))
+
+
+def normalize_app_password(raw_pw: str) -> str:
+  return "".join(str(raw_pw or "").split()).replace("-", "")
+
+
+def is_valid_16char_app_password(raw_pw: str) -> bool:
+  cleaned = normalize_app_password(raw_pw)
+  return len(cleaned) == 16 and cleaned.isalnum()
+
+
+def mask_app_password(plain_pw: str) -> str:
+  cleaned = normalize_app_password(plain_pw)
+  if not cleaned:
+    return "Not configured"
+  if len(cleaned) <= 8:
+    return "•" * len(cleaned)
+  return f"{cleaned[:4]} •••• •••• {cleaned[-4:]}"
+
+
+def encrypt_app_password(plain_pw: str) -> str:
+  cleaned = normalize_app_password(plain_pw)
+  if not cleaned:
+    return ""
+  token = get_fernet().encrypt(cleaned.encode("utf-8"))
+  return f"enc::{token.decode('utf-8')}"
+
+
+def decrypt_app_password(stored_val: str) -> str:
+  raw = str(stored_val or "").strip()
+  if not raw:
+    return ""
+  if raw.startswith("enc::"):
+    cipher_part = raw[5:].encode("utf-8")
+    try:
+      return get_fernet().decrypt(cipher_part).decode("utf-8")
+    except InvalidToken:
+      return ""
+  return normalize_app_password(raw)
 
 
 def ensure_db_table(db_url: str) -> None:
@@ -393,8 +470,19 @@ def build_workspace_payload(email_key: str) -> dict:
       if isinstance(accounts_map, dict)
       else {}
   )
+
+  current_app_pw = normalize_app_password(
+      st.session_state.get("teacher_app_password", "")
+  )
+  stored_enc_pw = (
+      encrypt_app_password(current_app_pw)
+      if current_app_pw
+      else str(acct_entry.get("encrypted_app_password", ""))
+  )
+
   return {
       "password": acct_entry.get("password"),
+      "encrypted_app_password": stored_enc_pw,
       "classes": st.session_state.get("classes", {}),
       "active_class_id": st.session_state.get(
           "active_class_id", active_cls["id"]
@@ -438,10 +526,24 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   if not isinstance(data, dict):
     data = {}
 
-  if isinstance(data.get("password"), dict):
-    st.session_state.teacher_accounts[clean_email] = {
-        "password": data["password"]
-    }
+  saved_enc_pw = str(data.get("encrypted_app_password", "") or "").strip()
+  decrypted_pw = decrypt_app_password(saved_enc_pw)
+
+  prev_acct = (
+      st.session_state.teacher_accounts.get(clean_email, {})
+      if isinstance(st.session_state.teacher_accounts, dict)
+      else {}
+  )
+  pw_obj = (
+      data.get("password")
+      if isinstance(data.get("password"), dict)
+      else prev_acct.get("password")
+  )
+  st.session_state.teacher_accounts[clean_email] = {
+      "password": pw_obj,
+      "encrypted_app_password": saved_enc_pw or prev_acct.get("encrypted_app_password", ""),
+  }
+  st.session_state.teacher_app_password = decrypted_pw
 
   classes_map, first_id = normalize_classes(data.get("classes"))
   st.session_state.classes = classes_map
@@ -595,9 +697,10 @@ def refresh_active_class_inside_info() -> None:
 
 
 def verify_gmail_login(sender_email: str, app_password: str) -> None:
+  cleaned_pw = normalize_app_password(app_password)
   with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
     smtp.starttls()
-    smtp.login(sender_email.strip(), app_password.replace(" ", ""))
+    smtp.login(sender_email.strip(), cleaned_pw)
 
 
 def send_email_alert(
@@ -636,9 +739,10 @@ def send_email_alert(
   msg["To"] = parent_email.strip()
   msg.set_content(body)
 
+  cleaned_pw = normalize_app_password(app_password)
   with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
     smtp.starttls()
-    smtp.login(sender_email.strip(), app_password.replace(" ", ""))
+    smtp.login(sender_email.strip(), cleaned_pw)
     smtp.send_message(msg)
 
 
@@ -714,7 +818,14 @@ def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
       and st.session_state.get("loaded_email_key") == clean_email
   ):
     acct = st.session_state.teacher_accounts.get(clean_email, {})
-    return {"password": acct.get("password")} if isinstance(acct, dict) else {}
+    return (
+        {
+            "password": acct.get("password"),
+            "encrypted_app_password": acct.get("encrypted_app_password", ""),
+        }
+        if isinstance(acct, dict)
+        else {}
+    )
   rec = load_teacher_workspace(clean_email)
   if rec:
     apply_workspace_to_session(clean_email, rec)
@@ -869,7 +980,9 @@ def send_class_notice_emails(
   errors: list[str] = []
 
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
-  app_password = str(st.session_state.get("teacher_app_password", "")).strip()
+  app_password = normalize_app_password(
+      st.session_state.get("teacher_app_password", "")
+  )
 
   if not sender_email or not app_password:
     total_students = sum(
@@ -881,8 +994,8 @@ def send_class_notice_emails(
         0,
         total_students,
         [
-            "Missing Teacher Gmail or Gmail App Password. Please sign in with"
-            " your Gmail App Password first."
+            "Missing Teacher Gmail or saved 16-character Gmail App Password."
+            " Set or update your 16-character Gmail App Password first."
         ],
     )
 
@@ -891,7 +1004,7 @@ def send_class_notice_emails(
   try:
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
       smtp.starttls()
-      smtp.login(sender_email, app_password.replace(" ", ""))
+      smtp.login(sender_email, app_password)
 
       for class_obj in target_classes:
         if not isinstance(class_obj, dict):
@@ -1004,6 +1117,77 @@ def maybe_auto_send_on_last_date_saved(
       f" ({sent_fail} failed)."
   )
   save_persistent_data()
+
+
+def render_app_password_manager(key_prefix: str) -> None:
+  current_pw = normalize_app_password(
+      st.session_state.get("teacher_app_password", "")
+  )
+  masked_label = mask_app_password(current_pw)
+  status_pill = (
+      "Encrypted & Saved"
+      if is_valid_16char_app_password(current_pw)
+      else "Action Required"
+  )
+
+  with st.expander(
+      f"🔐 Gmail 16-Character App Password Manager ({masked_label} • {status_pill})",
+      expanded=not is_valid_16char_app_password(current_pw),
+  ):
+    st.caption(
+        "Saved automatically after your first sign-in so future logins only"
+        " need your **Gmail** and **Portal Password**. Update it anytime"
+        " below if you generate a new 16-character Google App Password."
+    )
+    with st.form(f"change_app_pw_form_{key_prefix}", clear_on_submit=True):
+      new_pw_raw = st.text_input(
+          "New 16-Character Gmail App Password",
+          type="password",
+          placeholder="xxxx xxxx xxxx xxxx (16 characters)",
+          max_chars=24,
+      )
+      verify_smtp_chk = st.checkbox(
+          "Verify Gmail SMTP connection before saving",
+          value=True,
+      )
+      submitted = st.form_submit_button(
+          "💾 Update 16-Character App Password", type="primary"
+      )
+
+      if submitted:
+        cleaned_new_pw = normalize_app_password(new_pw_raw)
+        if not is_valid_16char_app_password(cleaned_new_pw):
+          st.error(
+              "Please enter a valid **16-character** alphanumeric Gmail App"
+              " Password (spaces/hyphens are ignored automatically)."
+          )
+        else:
+          if verify_smtp_chk:
+            try:
+              with st.spinner(
+                  "Verifying new 16-character App Password with Gmail..."
+              ):
+                verify_gmail_login(st.session_state.teacher_email, cleaned_new_pw)
+            except Exception as exc:
+              st.error(f"Gmail verification failed: {exc}")
+              st.stop()
+
+          st.session_state.teacher_app_password = cleaned_new_pw
+          acct_map = st.session_state.teacher_accounts.setdefault(
+              st.session_state.teacher_email, {}
+          )
+          acct_map["encrypted_app_password"] = encrypt_app_password(cleaned_new_pw)
+          saved = save_persistent_data()
+          if get_database_url() and not saved:
+            st.error(
+                st.session_state.db_status_msg
+                or "Updated in session, but failed to sync to database."
+            )
+          else:
+            st.success(
+                "16-character Gmail App Password updated and saved securely!"
+            )
+            st.rerun()
 
 
 def render_class_bar(active_cls: dict, key_prefix: str) -> None:
@@ -1127,7 +1311,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 
 
 # ==========================================
-# PAGE CONFIG & MODERN STUDIO STYLING
+# PAGE CONFIG & PROFESSIONAL STUDIO STYLING
 # ==========================================
 st.set_page_config(
     page_title="AttendFlow • Multi-Class Teacher Studio",
@@ -1139,23 +1323,61 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
     [data-testid="collapsedControl"] { display: none; }
     section[data-testid="stSidebar"] { display: none; }
 
+    .stApp {
+        background: radial-gradient(circle at top right, #f0fdfa 0%, #f8fafc 45%, #f1f5f9 100%);
+    }
+
     .block-container {
-        padding-top: 1.35rem;
-        padding-bottom: 2.5rem;
+        padding-top: 1.45rem;
+        padding-bottom: 2.75rem;
         max-width: 1180px;
     }
 
-    /* REDESIGNED LOGIN HERO PANEL */
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background: rgba(255, 255, 255, 0.94);
+        border-radius: 16px !important;
+        border: 1px solid #e2e8f0 !important;
+        box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+    }
+
+    .stButton > button[kind="primary"],
+    .stFormSubmitButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #047857 0%, #0d9488 100%) !important;
+        border: none !important;
+        color: #ffffff !important;
+        font-weight: 600 !important;
+        border-radius: 10px !important;
+        box-shadow: 0 6px 16px -6px rgba(13, 148, 136, 0.55);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .stButton > button[kind="primary"]:hover,
+    .stFormSubmitButton > button[kind="primary"]:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 10px 20px -6px rgba(13, 148, 136, 0.65);
+    }
+
+    .stButton > button[kind="secondary"] {
+        border-radius: 10px !important;
+        border: 1px solid #cbd5e1 !important;
+        font-weight: 600 !important;
+    }
+
     .login-hero {
-        background: linear-gradient(145deg, #042f2e 0%, #065f46 52%, #0d9488 100%);
-        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: linear-gradient(145deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
+        border: 1px solid rgba(255, 255, 255, 0.18);
         border-radius: 22px;
-        padding: 2.15rem 2rem;
+        padding: 2.25rem 2.05rem;
         color: #ffffff;
-        box-shadow: 0 20px 38px -18px rgba(4, 47, 46, 0.65);
+        box-shadow: 0 24px 44px -18px rgba(4, 47, 46, 0.65);
         height: 100%;
     }
     .login-pill {
@@ -1163,89 +1385,88 @@ st.markdown(
         background: rgba(167, 243, 208, 0.16);
         border: 1px solid rgba(167, 243, 208, 0.38);
         color: #a7f3d0;
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         font-weight: 700;
         letter-spacing: 0.1em;
         text-transform: uppercase;
-        padding: 0.34rem 0.85rem;
+        padding: 0.35rem 0.88rem;
         border-radius: 999px;
         margin-bottom: 1rem;
     }
     .login-hero-title {
-        font-size: 2rem;
+        font-size: 2.05rem;
         font-weight: 800;
-        line-height: 1.18;
-        letter-spacing: -0.025em;
-        margin: 0 0 0.7rem 0;
+        line-height: 1.16;
+        letter-spacing: -0.03em;
+        margin: 0 0 0.75rem 0;
         color: #ffffff;
     }
     .login-hero-sub {
-        font-size: 0.97rem;
-        line-height: 1.55;
+        font-size: 0.96rem;
+        line-height: 1.58;
         color: #d1fae5;
         margin: 0 0 1.35rem 0;
     }
     .login-feature-list {
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
-        margin-top: 0.5rem;
+        gap: 0.78rem;
+        margin-top: 0.45rem;
     }
     .login-feature-item {
         background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 13px;
-        padding: 0.78rem 0.95rem;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 14px;
+        padding: 0.82rem 1rem;
         font-size: 0.88rem;
         color: #ecfdf5;
     }
     .login-feature-item strong {
         color: #ffffff;
         display: block;
-        margin-bottom: 0.12rem;
+        margin-bottom: 0.15rem;
         font-size: 0.92rem;
     }
 
-    /* STUDIO WORKSPACE BANNER */
     .studio-banner {
-        background: linear-gradient(125deg, #064e3b 0%, #0f766e 55%, #115e59 100%);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: linear-gradient(125deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: 18px;
-        padding: 1.4rem 1.75rem;
+        padding: 1.45rem 1.8rem;
         color: #ffffff;
-        margin-bottom: 1.2rem;
-        box-shadow: 0 12px 28px -12px rgba(6, 78, 59, 0.45);
+        margin-bottom: 1.25rem;
+        box-shadow: 0 14px 30px -12px rgba(6, 78, 59, 0.45);
     }
     .studio-banner-row {
         display: flex;
         justify-content: space-between;
         align-items: center;
         flex-wrap: wrap;
-        gap: 0.75rem;
+        gap: 0.85rem;
     }
     .studio-brand {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         text-transform: uppercase;
         letter-spacing: 0.12em;
         color: #a7f3d0;
         font-weight: 700;
-        margin-bottom: 0.25rem;
+        margin-bottom: 0.28rem;
     }
     .studio-title {
         margin: 0;
-        font-size: 1.65rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
+        font-size: 1.68rem;
+        font-weight: 800;
+        letter-spacing: -0.025em;
     }
     .studio-sub {
-        margin: 0.3rem 0 0 0;
+        margin: 0.32rem 0 0 0;
         color: #d1fae5;
-        font-size: 0.93rem;
+        font-size: 0.92rem;
     }
     .studio-badge {
         background: rgba(255, 255, 255, 0.14);
         border: 1px solid rgba(255, 255, 255, 0.25);
-        padding: 0.36rem 0.85rem;
+        padding: 0.4rem 0.92rem;
         border-radius: 999px;
         font-size: 0.82rem;
         font-weight: 600;
@@ -1255,31 +1476,31 @@ st.markdown(
     .module-row {
         display: flex;
         align-items: flex-start;
-        gap: 1.1rem;
+        gap: 1.15rem;
     }
     .module-step-box {
-        min-width: 52px;
-        height: 52px;
-        border-radius: 12px;
-        background: #ecfdf5;
-        border: 1px solid #a7f3d0;
+        min-width: 54px;
+        height: 54px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 100%);
+        border: 1px solid #99f6e4;
         color: #065f46;
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 1.15rem;
         font-weight: 800;
-        margin-top: 0.15rem;
+        margin-top: 0.12rem;
     }
     .module-tag {
-        font-size: 0.74rem;
+        font-size: 0.73rem;
         font-weight: 700;
         letter-spacing: 0.08em;
         color: #0d9488;
         text-transform: uppercase;
     }
     .module-title {
-        margin: 0.1rem 0 0.2rem 0;
+        margin: 0.12rem 0 0.22rem 0;
         font-size: 1.18rem;
         font-weight: 700;
         color: #0f172a;
@@ -1294,10 +1515,9 @@ st.markdown(
         padding-left: 1.15rem;
         color: #334155;
         font-size: 0.89rem;
-        line-height: 1.55;
+        line-height: 1.58;
     }
 
-    /* MOBILE RESPONSIVE POLISH */
     @media (max-width: 768px) {
         .block-container {
             padding-left: 0.75rem;
@@ -1305,18 +1525,18 @@ st.markdown(
             padding-top: 0.85rem;
         }
         .login-hero {
-            padding: 1.35rem 1.2rem;
+            padding: 1.4rem 1.25rem;
             border-radius: 16px;
         }
         .login-hero-title {
-            font-size: 1.45rem;
+            font-size: 1.48rem;
         }
         .studio-banner {
-            padding: 1.1rem 1.15rem;
+            padding: 1.15rem 1.2rem;
             border-radius: 14px;
         }
         .studio-title {
-            font-size: 1.3rem;
+            font-size: 1.32rem;
         }
         .module-row {
             flex-direction: column;
@@ -1331,7 +1551,7 @@ st.markdown(
 init_state()
 
 # ==========================================
-# PAGE 1: REDESIGNED SPLIT-HERO TEACHER PORTAL LOGIN
+# PAGE 1: TEACHER PORTAL LOGIN & FIRST-TIME SETUP
 # ==========================================
 if not st.session_state.logged_in:
   db_connected = bool(get_database_url())
@@ -1344,7 +1564,7 @@ if not st.session_state.logged_in:
   if st.session_state.db_status_msg:
     st.warning(st.session_state.db_status_msg)
 
-  left_hero, right_auth = st.columns([1.08, 1.12], gap="large")
+  left_hero, right_auth = st.columns([1.08, 1.14], gap="large")
 
   with left_hero:
     st.markdown(
@@ -1353,21 +1573,22 @@ if not st.session_state.logged_in:
             <div class="login-pill">🌿 AttendFlow • Teacher Portal</div>
             <h1 class="login-hero-title">Independent Class &amp; Attendance Studio</h1>
             <p class="login-hero-sub">
-                Every teacher gets a private, isolated workspace for classes, daily roll calls,
-                shortfall alerts, and parent notifications—accessible from any browser.
+                Save your 16-character Gmail App Password on first setup, sign in
+                quickly next time using only your Gmail and portal password, and
+                update your App Password anytime inside the workspace.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
-                    <strong>🔒 Private Teacher Workspaces</strong>
-                    Your classes, student rosters, and attendance logs stay strictly separated under your email.
+                    <strong>🔑 Save Once, Sign In Fast</strong>
+                    Enter your 16-character Gmail App Password on first-time setup; returning sign-ins only require your Gmail and portal password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>🏫 Multi-Class Management</strong>
-                    Run multiple classes with custom attendance limits, CSV/Excel uploads, and one-click Refresh.
+                    <strong>🔄 Change App Password Inside Web</strong>
+                    Rotate or update your 16-character Gmail App Password anytime from inside your dashboard without recreating your account.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📧 Automated Parent Alerts</strong>
-                    Automatically notify parents when a student's attendance drops below your class threshold.
+                    <strong>🏫 Multi-Class Automation</strong>
+                    Manage separate classes, attendance limits, CSV/Excel imports, defaulter alerts, and class notices.
                 </div>
             </div>
             <div style="margin-top: 1.35rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -1382,17 +1603,18 @@ if not st.session_state.logged_in:
     with st.container(border=True):
       st.markdown("### 👋 Welcome to AttendFlow")
       st.caption(
-          "Sign in to your workspace, create a first-time account, or reset"
-          " your password."
+          "Returning teachers sign in with **Gmail + Portal Password**. New"
+          " teachers save their **16-character Gmail App Password** on first"
+          " setup."
       )
 
       mode_choice = st.radio(
           "Account Action",
-          options=["Sign In", "Create Account", "Reset Password"],
-          index=["Sign In", "Create Account", "Reset Password"].index(
+          options=["Sign In", "First-Time Setup", "Reset Password"],
+          index=["Sign In", "First-Time Setup", "Reset Password"].index(
               st.session_state.auth_tab
               if st.session_state.auth_tab
-              in ["Sign In", "Create Account", "Reset Password"]
+              in ["Sign In", "First-Time Setup", "Reset Password"]
               else "Sign In"
           ),
           horizontal=True,
@@ -1403,7 +1625,7 @@ if not st.session_state.logged_in:
       st.divider()
 
       # --------------------------------------
-      # TAB 1: RETURNING TEACHER SIGN IN
+      # TAB 1: RETURNING LOGIN (GMAIL + PORTAL PASSWORD ONLY)
       # --------------------------------------
       if mode_choice == "Sign In":
         si_email = st.text_input(
@@ -1418,73 +1640,64 @@ if not st.session_state.logged_in:
             placeholder="Enter your portal password",
             key="si_pwd_input",
         )
-        si_app_pass = st.text_input(
-            "Gmail App Password (optional — needed to send parent emails)",
-            value=st.session_state.teacher_app_password,
-            type="password",
-            placeholder="xxxx xxxx xxxx xxxx",
-            key="si_app_pass_input",
+        st.caption(
+            "Your saved 16-character Gmail App Password is loaded"
+            " automatically after sign-in—no need to re-type it here."
         )
 
         clean_si_email = si_email.strip().lower()
 
-        b1, b2 = st.columns([1.35, 1.0])
-        with b1:
-          if st.button(
-              "🚀 Sign In to Workspace",
-              type="primary",
-              key="si_submit_btn",
-              use_container_width=True,
-          ):
-            if not clean_si_email:
-              st.warning("Please enter your Gmail address.")
-            elif not si_pwd:
-              st.warning("Please enter your portal password.")
-            else:
-              rec = ensure_email_loaded(clean_si_email, force_reload=True)
-              acct = st.session_state.teacher_accounts.get(clean_si_email, {})
-              pw_record = (
-                  acct.get("password")
-                  if isinstance(acct, dict) and acct.get("password")
-                  else rec.get("password")
+        if st.button(
+            "🚀 Sign In with Gmail & Password",
+            type="primary",
+            key="si_submit_btn",
+            use_container_width=True,
+        ):
+          if not clean_si_email:
+            st.warning("Please enter your Gmail address.")
+          elif not si_pwd:
+            st.warning("Please enter your portal password.")
+          else:
+            rec = ensure_email_loaded(clean_si_email, force_reload=True)
+            acct = st.session_state.teacher_accounts.get(clean_si_email, {})
+            pw_record = (
+                acct.get("password")
+                if isinstance(acct, dict) and acct.get("password")
+                else rec.get("password")
+            )
+            if not rec and not acct:
+              st.info(
+                  f"No account found for **{clean_si_email}** yet. Switch to"
+                  " **First-Time Setup** to register and save your 16-character"
+                  " Gmail App Password."
               )
-              if not rec and not acct:
-                st.info(
-                    f"No account found for **{clean_si_email}** yet. Switch to"
-                    " **Create Account** above to set your password."
-                )
-              elif not verify_password(si_pwd, pw_record):
-                st.error(
-                    "Incorrect password. Try again or switch to **Reset"
-                    " Password**."
-                )
-              else:
-                st.session_state.teacher_email = clean_si_email
-                st.session_state.teacher_app_password = si_app_pass.strip()
-                st.session_state.logged_in = True
-                st.session_state.current_view = "hub"
-                save_persistent_data(clean_si_email)
-                st.rerun()
-        with b2:
-          if st.button(
-              "🔍 Test Gmail SMTP",
-              key="si_test_smtp_btn",
-              use_container_width=True,
-          ):
-            if not clean_si_email or not si_app_pass.replace(" ", ""):
-              st.warning("Enter Gmail + App Password first.")
+            elif not verify_password(si_pwd, pw_record):
+              st.error(
+                  "Incorrect portal password. Try again or switch to **Reset"
+                  " Password**."
+              )
             else:
-              try:
-                with st.spinner("Verifying Gmail SMTP..."):
-                  verify_gmail_login(clean_si_email, si_app_pass)
-                st.success("Gmail SMTP connected!")
-              except Exception as e:
-                st.error(f"Connection failed: {e}")
+              saved_enc_pw = str(
+                  rec.get("encrypted_app_password")
+                  or (
+                      acct.get("encrypted_app_password")
+                      if isinstance(acct, dict)
+                      else ""
+                  )
+                  or ""
+              ).strip()
+              loaded_app_pw = decrypt_app_password(saved_enc_pw)
+              st.session_state.teacher_email = clean_si_email
+              st.session_state.teacher_app_password = loaded_app_pw
+              st.session_state.logged_in = True
+              st.session_state.current_view = "hub"
+              save_persistent_data(clean_si_email)
+              st.rerun()
 
       # --------------------------------------
-      # TAB 2: FIRST-TIME ACCOUNT SETUP
+      # TAB 2: FIRST-TIME SETUP (SAVES 16-CHAR GMAIL APP PASSWORD)
       # --------------------------------------
-      elif mode_choice == "Create Account":
+      elif mode_choice == "First-Time Setup":
         ca_email = st.text_input(
             "Teacher Gmail Address",
             value=st.session_state.teacher_email,
@@ -1494,7 +1707,7 @@ if not st.session_state.logged_in:
         ca_pwd = st.text_input(
             "Create Portal Password",
             type="password",
-            placeholder="Minimum 4 characters",
+            placeholder="Minimum 4 characters (used for future logins)",
             key="ca_pwd_input",
         )
         ca_confirm = st.text_input(
@@ -1504,17 +1717,22 @@ if not st.session_state.logged_in:
             key="ca_confirm_input",
         )
         ca_app_pass = st.text_input(
-            "Gmail App Password (optional — needed to send parent emails)",
-            value=st.session_state.teacher_app_password,
+            "16-Character Gmail App Password",
             type="password",
-            placeholder="xxxx xxxx xxxx xxxx",
+            placeholder="xxxx xxxx xxxx xxxx (16 characters)",
+            max_chars=24,
             key="ca_app_pass_input",
+        )
+        cleaned_ca_app = normalize_app_password(ca_app_pass)
+        st.caption(
+            f"App Password length: **{len(cleaned_ca_app)} / 16** characters"
+            " (saved securely for future logins)"
         )
 
         clean_ca_email = ca_email.strip().lower()
 
         if st.button(
-            "✨ Create Workspace & Sign In",
+            "✨ Save App Password & Create Workspace",
             type="primary",
             key="ca_submit_btn",
             use_container_width=True,
@@ -1522,9 +1740,16 @@ if not st.session_state.logged_in:
           if not clean_ca_email or "@" not in clean_ca_email:
             st.warning("Please enter a valid Gmail address.")
           elif len(ca_pwd) < 4:
-            st.warning("Please choose a password with at least 4 characters.")
+            st.warning(
+                "Please choose a portal password with at least 4 characters."
+            )
           elif ca_pwd != ca_confirm:
-            st.error("Passwords do not match.")
+            st.error("Portal passwords do not match.")
+          elif not is_valid_16char_app_password(cleaned_ca_app):
+            st.error(
+                "Please enter a valid **16-character** alphanumeric Gmail App"
+                " Password."
+            )
           else:
             existing_rec = load_teacher_workspace(clean_ca_email)
             if (clean_ca_email in st.session_state.teacher_accounts) or (
@@ -1532,14 +1757,17 @@ if not st.session_state.logged_in:
             ):
               st.warning(
                   f"**{clean_ca_email}** already has an account. Switch to"
-                  " **Sign In** or **Reset Password**."
+                  " **Sign In** (using Gmail + Portal Password) or **Reset"
+                  " Password**."
               )
             else:
+              enc_pw = encrypt_app_password(cleaned_ca_app)
               st.session_state.teacher_accounts[clean_ca_email] = {
                   "password": hash_password(ca_pwd),
+                  "encrypted_app_password": enc_pw,
               }
               st.session_state.teacher_email = clean_ca_email
-              st.session_state.teacher_app_password = ca_app_pass.strip()
+              st.session_state.teacher_app_password = cleaned_ca_app
               st.session_state.classes = make_default_classes()
               st.session_state.active_class_id = "class_1"
               st.session_state.draft_attendance = {}
@@ -1558,7 +1786,7 @@ if not st.session_state.logged_in:
                 st.rerun()
 
       # --------------------------------------
-      # TAB 3: PASSWORD RESET
+      # TAB 3: PASSWORD RESET (PORTAL PASSWORD + OPTIONAL NEW 16-CHAR APP PW)
       # --------------------------------------
       else:
         rp_email = st.text_input(
@@ -1566,13 +1794,6 @@ if not st.session_state.logged_in:
             value=st.session_state.teacher_email,
             placeholder="teacher@gmail.com",
             key="rp_email_input",
-        )
-        rp_app_pass = st.text_input(
-            "Gmail App Password (optional SMTP check)",
-            value=st.session_state.teacher_app_password,
-            type="password",
-            placeholder="xxxx xxxx xxxx xxxx",
-            key="rp_app_pass_input",
         )
         rp_new_pwd = st.text_input(
             "New Portal Password",
@@ -1586,8 +1807,16 @@ if not st.session_state.logged_in:
             placeholder="Re-enter new password",
             key="rp_confirm_input",
         )
+        rp_app_pass = st.text_input(
+            "New 16-Character Gmail App Password (optional — leave blank to keep saved one)",
+            type="password",
+            placeholder="xxxx xxxx xxxx xxxx (leave blank to keep existing)",
+            max_chars=24,
+            key="rp_app_pass_input",
+        )
 
         clean_rp_email = rp_email.strip().lower()
+        cleaned_rp_app = normalize_app_password(rp_app_pass)
 
         if st.button(
             "🔑 Save New Password & Sign In",
@@ -1601,21 +1830,37 @@ if not st.session_state.logged_in:
             st.warning("New password must be at least 4 characters.")
           elif rp_new_pwd != rp_confirm:
             st.error("New passwords do not match.")
+          elif cleaned_rp_app and not is_valid_16char_app_password(
+              cleaned_rp_app
+          ):
+            st.error(
+                "If entering a new Gmail App Password, it must be **16"
+                " characters**."
+            )
           else:
-            if rp_app_pass.strip():
-              try:
-                with st.spinner("Verifying Gmail App Password..."):
-                  verify_gmail_login(clean_rp_email, rp_app_pass.strip())
-              except Exception as e:
-                st.error(f"Gmail App Password verification failed: {e}")
-                st.stop()
-
-            ensure_email_loaded(clean_rp_email, force_reload=True)
+            rec = ensure_email_loaded(clean_rp_email, force_reload=True)
+            existing_enc = str(
+                rec.get("encrypted_app_password")
+                or (
+                    st.session_state.teacher_accounts.get(clean_rp_email, {}).get(
+                        "encrypted_app_password", ""
+                    )
+                )
+                or ""
+            ).strip()
+            final_enc_pw = (
+                encrypt_app_password(cleaned_rp_app)
+                if cleaned_rp_app
+                else existing_enc
+            )
             st.session_state.teacher_accounts[clean_rp_email] = {
                 "password": hash_password(rp_new_pwd),
+                "encrypted_app_password": final_enc_pw,
             }
             st.session_state.teacher_email = clean_rp_email
-            st.session_state.teacher_app_password = rp_app_pass.strip()
+            st.session_state.teacher_app_password = decrypt_app_password(
+                final_enc_pw
+            )
             st.session_state.loaded_email_key = clean_rp_email
             saved_ok = save_persistent_data(clean_rp_email)
             if db_connected and not saved_ok:
@@ -1628,14 +1873,15 @@ if not st.session_state.logged_in:
               st.session_state.current_view = "hub"
               st.rerun()
 
-      with st.expander("ℹ️ Quick Setup & Gmail App Password Help"):
+      with st.expander("ℹ️ How Login & 16-Character App Password Work"):
         st.markdown(
-            "- **New Teachers:** Select **Create Account**, enter your Gmail"
-            " and a portal password, and your private workspace is created"
-            " automatically.\n"
-            "- **Sending Parent Emails:** Generate a 16-character **Google"
-            " App Password** in your Google Account security settings if you"
-            " want to dispatch automated attendance alerts."
+            "- **First-Time Setup:** Enter your Gmail, create a portal"
+            " password, and enter your **16-character Gmail App Password**."
+            " It is saved encrypted to your workspace.\n"
+            "- **Next Logins:** Switch to **Sign In** and enter only your"
+            " **Gmail** and **Portal Password**.\n"
+            "- **Change Anytime:** Once signed in, open **Gmail 16-Character"
+            " App Password Manager** inside the web app to update it anytime."
         )
   st.stop()
 
@@ -1679,6 +1925,7 @@ if st.session_state.current_view == "hub":
   if st.session_state.db_status_msg:
     st.warning(st.session_state.db_status_msg)
 
+  render_app_password_manager(key_prefix="hub")
   render_class_bar(active_cls, key_prefix="hub")
 
   with st.container(border=True):
@@ -1848,6 +2095,9 @@ with nav_cols[7]:
     logout_teacher_session()
     st.rerun()
 
+render_app_password_manager(
+    key_prefix=f"sp_{active_cls['id']}_{st.session_state.current_view}"
+)
 render_class_bar(
     active_cls,
     key_prefix=f"sp_{active_cls['id']}_{st.session_state.current_view}",
