@@ -196,11 +196,13 @@ def load_teacher_record_from_db(teacher_email: str) -> dict:
   return {}
 
 
-def save_teacher_record_to_db(teacher_email: str, workspace_payload: dict) -> None:
+def save_teacher_record_to_db(
+    teacher_email: str, workspace_payload: dict
+) -> bool:
   clean_email = str(teacher_email or "").strip().lower()
   db_url = get_database_url()
   if not clean_email or not db_url or psycopg is None:
-    return
+    return False
   try:
     ensure_db_table(db_url)
     serialized = json.dumps(workspace_payload)
@@ -217,8 +219,10 @@ def save_teacher_record_to_db(teacher_email: str, workspace_payload: dict) -> No
         )
       conn.commit()
     st.session_state.db_status_msg = ""
+    return True
   except Exception as e:
     st.session_state.db_status_msg = f"DB save warning: {e}"
+    return False
 
 
 def hash_password(plain_password: str, salt: str | None = None) -> dict:
@@ -479,24 +483,32 @@ def save_local_fallback(all_local: dict) -> None:
     pass
 
 
-def save_persistent_data() -> None:
-  clean_email = str(st.session_state.get("teacher_email", "")).strip().lower()
+def save_persistent_data(email_override: str | None = None) -> bool:
+  clean_email = (
+      str(
+          email_override
+          if email_override is not None
+          else st.session_state.get("teacher_email", "")
+      )
+      .strip()
+      .lower()
+  )
   if not clean_email:
-    return
+    return False
   payload = build_workspace_payload(clean_email)
   if get_database_url():
-    save_teacher_record_to_db(clean_email, payload)
-  else:
-    local_all = load_local_fallback()
-    workspaces = (
-        dict(local_all.get("workspaces"))
-        if isinstance(local_all.get("workspaces"), dict)
-        else {}
-    )
-    workspaces[clean_email] = payload
-    local_all["workspaces"] = workspaces
-    local_all["last_email"] = clean_email
-    save_local_fallback(local_all)
+    return save_teacher_record_to_db(clean_email, payload)
+  local_all = load_local_fallback()
+  workspaces = (
+      dict(local_all.get("workspaces"))
+      if isinstance(local_all.get("workspaces"), dict)
+      else {}
+  )
+  workspaces[clean_email] = payload
+  local_all["workspaces"] = workspaces
+  local_all["last_email"] = clean_email
+  save_local_fallback(local_all)
+  return True
 
 
 def load_teacher_workspace(email_key: str) -> dict:
@@ -669,12 +681,16 @@ def init_state() -> None:
     st.session_state.db_status_msg = ""
 
 
-def ensure_email_loaded(email_key: str) -> None:
+def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
   clean_email = str(email_key or "").strip().lower()
   if not clean_email:
-    return
-  if st.session_state.get("loaded_email_key") == clean_email:
-    return
+    return {}
+  if (
+      not force_reload
+      and st.session_state.get("loaded_email_key") == clean_email
+  ):
+    acct = st.session_state.teacher_accounts.get(clean_email, {})
+    return {"password": acct.get("password")} if isinstance(acct, dict) else {}
   rec = load_teacher_workspace(clean_email)
   if rec:
     apply_workspace_to_session(clean_email, rec)
@@ -685,6 +701,15 @@ def ensure_email_loaded(email_key: str) -> None:
     st.session_state.applied_search_filter = ""
     st.session_state.dispatch_history = []
   st.session_state.loaded_email_key = clean_email
+  return rec if isinstance(rec, dict) else {}
+
+
+def logout_teacher_session() -> None:
+  st.session_state.logged_in = False
+  st.session_state.auth_tab = "Sign In"
+  st.session_state.loaded_email_key = ""
+  st.session_state.draft_attendance = {}
+  st.session_state.applied_search_filter = ""
 
 
 def compute_period_attendance(
@@ -1267,8 +1292,6 @@ if not st.session_state.logged_in:
         )
 
         clean_si_email = si_email.strip().lower()
-        if clean_si_email:
-          ensure_email_loaded(clean_si_email)
 
         b1, b2 = st.columns([1.35, 1.0])
         with b1:
@@ -1280,16 +1303,22 @@ if not st.session_state.logged_in:
           ):
             if not clean_si_email:
               st.warning("Please enter your Gmail address.")
-            elif clean_si_email not in st.session_state.teacher_accounts:
-              st.info(
-                  f"No account found for **{clean_si_email}** yet. Switch to"
-                  " **Create Account** above to set your password."
-              )
             elif not si_pwd:
               st.warning("Please enter your portal password.")
             else:
+              rec = ensure_email_loaded(clean_si_email, force_reload=True)
               acct = st.session_state.teacher_accounts.get(clean_si_email, {})
-              if not verify_password(si_pwd, acct.get("password")):
+              pw_record = (
+                  acct.get("password")
+                  if isinstance(acct, dict) and acct.get("password")
+                  else rec.get("password")
+              )
+              if not rec and not acct:
+                st.info(
+                    f"No account found for **{clean_si_email}** yet. Switch to"
+                    " **Create Account** above to set your password."
+                )
+              elif not verify_password(si_pwd, pw_record):
                 st.error(
                     "Incorrect password. Try again or switch to **Reset"
                     " Password**."
@@ -1299,7 +1328,7 @@ if not st.session_state.logged_in:
                 st.session_state.teacher_app_password = si_app_pass.strip()
                 st.session_state.logged_in = True
                 st.session_state.current_view = "hub"
-                save_persistent_data()
+                save_persistent_data(clean_si_email)
                 st.rerun()
         with b2:
           if st.button(
@@ -1348,8 +1377,6 @@ if not st.session_state.logged_in:
         )
 
         clean_ca_email = ca_email.strip().lower()
-        if clean_ca_email:
-          ensure_email_loaded(clean_ca_email)
 
         if st.button(
             "✨ Create Workspace & Sign In",
@@ -1359,25 +1386,41 @@ if not st.session_state.logged_in:
         ):
           if not clean_ca_email or "@" not in clean_ca_email:
             st.warning("Please enter a valid Gmail address.")
-          elif clean_ca_email in st.session_state.teacher_accounts:
-            st.warning(
-                f"**{clean_ca_email}** already has an account. Switch to"
-                " **Sign In** or **Reset Password**."
-            )
           elif len(ca_pwd) < 4:
             st.warning("Please choose a password with at least 4 characters.")
           elif ca_pwd != ca_confirm:
             st.error("Passwords do not match.")
           else:
-            st.session_state.teacher_accounts[clean_ca_email] = {
-                "password": hash_password(ca_pwd),
-            }
-            st.session_state.teacher_email = clean_ca_email
-            st.session_state.teacher_app_password = ca_app_pass.strip()
-            st.session_state.logged_in = True
-            st.session_state.current_view = "hub"
-            save_persistent_data()
-            st.rerun()
+            existing_rec = load_teacher_workspace(clean_ca_email)
+            if (clean_ca_email in st.session_state.teacher_accounts) or (
+                isinstance(existing_rec, dict) and existing_rec.get("password")
+            ):
+              st.warning(
+                  f"**{clean_ca_email}** already has an account. Switch to"
+                  " **Sign In** or **Reset Password**."
+              )
+            else:
+              st.session_state.teacher_accounts[clean_ca_email] = {
+                  "password": hash_password(ca_pwd),
+              }
+              st.session_state.teacher_email = clean_ca_email
+              st.session_state.teacher_app_password = ca_app_pass.strip()
+              st.session_state.classes = make_default_classes()
+              st.session_state.active_class_id = "class_1"
+              st.session_state.draft_attendance = {}
+              st.session_state.applied_search_filter = ""
+              st.session_state.dispatch_history = []
+              st.session_state.loaded_email_key = clean_ca_email
+              saved_ok = save_persistent_data(clean_ca_email)
+              if db_connected and not saved_ok:
+                st.error(
+                    st.session_state.db_status_msg
+                    or "Failed to save new account to Supabase."
+                )
+              else:
+                st.session_state.logged_in = True
+                st.session_state.current_view = "hub"
+                st.rerun()
 
       # --------------------------------------
       # TAB 3: PASSWORD RESET
@@ -1410,8 +1453,6 @@ if not st.session_state.logged_in:
         )
 
         clean_rp_email = rp_email.strip().lower()
-        if clean_rp_email:
-          ensure_email_loaded(clean_rp_email)
 
         if st.button(
             "🔑 Save New Password & Sign In",
@@ -1434,15 +1475,23 @@ if not st.session_state.logged_in:
                 st.error(f"Gmail App Password verification failed: {e}")
                 st.stop()
 
+            ensure_email_loaded(clean_rp_email, force_reload=True)
             st.session_state.teacher_accounts[clean_rp_email] = {
                 "password": hash_password(rp_new_pwd),
             }
             st.session_state.teacher_email = clean_rp_email
             st.session_state.teacher_app_password = rp_app_pass.strip()
-            st.session_state.logged_in = True
-            st.session_state.current_view = "hub"
-            save_persistent_data()
-            st.rerun()
+            st.session_state.loaded_email_key = clean_rp_email
+            saved_ok = save_persistent_data(clean_rp_email)
+            if db_connected and not saved_ok:
+              st.error(
+                  st.session_state.db_status_msg
+                  or "Failed to save updated password to Supabase."
+              )
+            else:
+              st.session_state.logged_in = True
+              st.session_state.current_view = "hub"
+              st.rerun()
 
       with st.expander("ℹ️ Quick Setup & Gmail App Password Help"):
         st.markdown(
@@ -1538,9 +1587,7 @@ if st.session_state.current_view == "hub":
           key="hub_logout_btn",
           use_container_width=True,
       ):
-        st.session_state.logged_in = False
-        st.session_state.auth_tab = "Sign In"
-        st.session_state.loaded_email_key = ""
+        logout_teacher_session()
         st.rerun()
 
   if st.session_state.last_banner_msg:
@@ -1661,9 +1708,7 @@ with nav_cols[6]:
       key="sp_logout_btn",
       use_container_width=True,
   ):
-    st.session_state.logged_in = False
-    st.session_state.auth_tab = "Sign In"
-    st.session_state.loaded_email_key = ""
+    logout_teacher_session()
     st.rerun()
 
 render_class_bar(
@@ -2073,8 +2118,12 @@ elif st.session_state.current_view == "slot_3":
               }
               parsed_students = []
               for idx, r in df_info.iterrows():
-                name_v = "" if pd.isna(r.get("name")) else str(r["name"]).strip()
-                email_v = "" if pd.isna(r.get("email")) else str(r["email"]).strip()
+                name_v = (
+                    "" if pd.isna(r.get("name")) else str(r["name"]).strip()
+                )
+                email_v = (
+                    "" if pd.isna(r.get("email")) else str(r["email"]).strip()
+                )
                 roll_v = (
                     str(idx + 101)
                     if "roll_no" not in df_info.columns
