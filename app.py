@@ -2615,11 +2615,19 @@ elif st.session_state.current_view == "slot_5":
   if notice_sel_key not in st.session_state:
     st.session_state[notice_sel_key] = [active_cls["id"]]
   else:
-    st.session_state[notice_sel_key] = [
+    filtered_ids = [
         cid for cid in st.session_state[notice_sel_key] if cid in classes_map
     ]
+    if filtered_ids != st.session_state[notice_sel_key]:
+      st.session_state[notice_sel_key] = filtered_ids
     if not st.session_state[notice_sel_key] and all_class_ids:
       st.session_state[notice_sel_key] = [active_cls["id"]]
+
+  def _select_all_notice_classes() -> None:
+    st.session_state[notice_sel_key] = list(st.session_state.classes.keys())
+
+  def _select_active_notice_class() -> None:
+    st.session_state[notice_sel_key] = [st.session_state.active_class_id]
 
   with st.container(border=True):
     st.subheader("Editable Class Notice — Single Class or All Classes")
@@ -2643,21 +2651,19 @@ elif st.session_state.current_view == "slot_5":
           key=notice_sel_key,
       )
     with sel_col2:
-      if st.button(
+      st.button(
           "☑️ Select All Classes",
           key="slot5_select_all_btn",
+          on_click=_select_all_notice_classes,
           use_container_width=True,
-      ):
-        st.session_state[notice_sel_key] = list(all_class_ids)
-        st.rerun()
+      )
     with sel_col3:
-      if st.button(
+      st.button(
           "🎯 Active Class Only",
           key="slot5_active_only_btn",
+          on_click=_select_active_notice_class,
           use_container_width=True,
-      ):
-        st.session_state[notice_sel_key] = [active_cls["id"]]
-        st.rerun()
+      )
 
     selected_class_objs = [
         classes_map[cid] for cid in chosen_class_ids if cid in classes_map
@@ -2674,7 +2680,8 @@ elif st.session_state.current_view == "slot_5":
 
     target_summary_label = (
         "All Classes"
-        if len(selected_class_objs) == len(all_class_ids) and len(all_class_ids) > 1
+        if len(selected_class_objs) == len(all_class_ids)
+        and len(all_class_ids) > 1
         else (
             ", ".join(c["name"] for c in selected_class_objs)
             if selected_class_objs
@@ -2689,7 +2696,9 @@ elif st.session_state.current_view == "slot_5":
         f" **{len(valid_recipients)}**"
     )
 
-    with st.expander("Preview Recipients Across Selected Class(es)", expanded=False):
+    with st.expander(
+        "Preview Recipients Across Selected Class(es)", expanded=False
+    ):
       if valid_recipients or total_target_students > 0:
         preview_rows = []
         for c in selected_class_objs:
@@ -2748,7 +2757,9 @@ elif st.session_state.current_view == "slot_5":
       if not notice_subject.strip() or not notice_body.strip():
         st.warning("Please enter both a notice subject and notice message.")
       else:
-        with st.spinner(f"Sending notice to {len(selected_class_objs)} class(es)..."):
+        with st.spinner(
+            f"Sending notice to {len(selected_class_objs)} class(es)..."
+        ):
           ok, fail, errs = send_class_notice_emails(
               notice_subject=notice_subject.strip(),
               notice_body=notice_body.strip(),
