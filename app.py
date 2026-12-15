@@ -25,7 +25,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "roll_no": "101",
         "name": "Aadarsh Patil",
         "email": "aadarshpatil7620@gmail.com",
-        "parent_email": "aadarshpatil7620@gmail.com",
+        "parent_email": "aadarshpatil80555@gmail.com",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -66,47 +66,90 @@ DEFAULT_STUDENTS_CLASS_2 = [
     },
 ]
 
+# Each preset defines separate templates for Student ("student") and Parent ("parent")
 PERSONAL_PRESETS = {
-    "Custom Message": (
-        "Personal Notice ({date})",
-        (
-            "Dear {name} / Parent,\n\n"
+    "Custom Message": {
+        "student_subject": "Notice for {name} — {class_name} ({date})",
+        "student_body": (
+            "Dear {name},\n\n"
             "This is a personal update for {class_name} (Roll No:"
             " {roll_no}):\n\n"
-            "[Write your message here]\n\n"
+            "[Write your message for the student here]\n\n"
             "Regards,\nClass Teacher"
         ),
-    ),
-    "Parent-Teacher Meeting": (
-        "Parent-Teacher Meeting Invitation — {class_name}",
-        (
-            "Dear Parent of {name} (Roll No: {roll_no}),\n\n"
-            "You are invited to a brief meeting regarding {name}'s progress"
-            " in {class_name} on {date}.\n"
+        "parent_subject": (
+            "Parent Notice regarding {name} — {class_name} ({date})"
+        ),
+        "parent_body": (
+            "Dear Parent of {name},\n\n"
+            "This is a personal update regarding your ward {name}"
+            " ({class_name}, Roll No: {roll_no}):\n\n"
+            "[Write your message for the parent here]\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    },
+    "Parent-Teacher Meeting": {
+        "student_subject": "Parent-Teacher Meeting Schedule — {class_name}",
+        "student_body": (
+            "Dear {name},\n\n"
+            "Please inform your parents that a brief meeting is scheduled for"
+            " {class_name} (Roll No: {roll_no}) on {date}.\n"
+            "Ensure you bring your class record book.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+        "parent_subject": (
+            "Parent-Teacher Meeting Invitation — {name} ({class_name})"
+        ),
+        "parent_body": (
+            "Dear Parent of {name},\n\n"
+            "You are invited to a brief meeting regarding {name}'s academic"
+            " progress in {class_name} (Roll No: {roll_no}) on {date}.\n"
             "Please reply or contact the class office to confirm your"
             " slot.\n\n"
             "Regards,\nClass Teacher"
         ),
-    ),
-    "Assignment / Lab Submission": (
-        "Pending Submission Reminder — {class_name}",
-        (
-            "Dear {name} (Roll No: {roll_no}),\n\n"
-            "This is a gentle reminder for {class_name} ({date}) to complete"
-            " and submit any pending assignment or lab work on time.\n\n"
+    },
+    "Assignment / Lab Submission": {
+        "student_subject": "Pending Submission Reminder — {class_name}",
+        "student_body": (
+            "Dear {name},\n\n"
+            "This is a reminder for {class_name} (Roll No: {roll_no}, issued"
+            " {date}) to complete and submit your pending assignment or lab"
+            " work on time.\n\n"
             "Regards,\nClass Teacher"
         ),
-    ),
-    "Exam & Assessment Notice": (
-        "Upcoming Assessment Notice — {class_name}",
-        (
-            "Dear {name} / Parent,\n\n"
-            "Please note upcoming assessment schedule details for"
-            " {class_name} (Roll No: {roll_no}), issued on {date}.\n"
-            "Ensure all preparation materials are ready.\n\n"
+        "parent_subject": (
+            "Pending Submission Update for {name} — {class_name}"
+        ),
+        "parent_body": (
+            "Dear Parent of {name},\n\n"
+            "This is to inform you that {name} ({class_name}, Roll No:"
+            " {roll_no}) has a pending assignment or lab submission as of"
+            " {date}.\n"
+            "Kindly ensure it is completed on time.\n\n"
             "Regards,\nClass Teacher"
         ),
-    ),
+    },
+    "Exam & Assessment Notice": {
+        "student_subject": "Upcoming Assessment Notice — {class_name}",
+        "student_body": (
+            "Dear {name},\n\n"
+            "Please note the upcoming assessment schedule for {class_name}"
+            " (Roll No: {roll_no}), issued on {date}.\n"
+            "Ensure all preparation materials and notes are ready.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+        "parent_subject": (
+            "Upcoming Assessment Schedule — {name} ({class_name})"
+        ),
+        "parent_body": (
+            "Dear Parent of {name},\n\n"
+            "Please note the upcoming assessment schedule for your ward {name}"
+            " in {class_name} (Roll No: {roll_no}), issued on {date}.\n"
+            "We appreciate your support in their preparation.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    },
 }
 
 SLOTS_CONFIG = [
@@ -140,21 +183,21 @@ SLOTS_CONFIG = [
         "tag": "PERSONAL & CLASS MAILS",
         "title": "Personal Notification Send Email",
         "summary": (
-            "Send personal emails to selected student(s), a separate class, or"
-            " all classes, with an option to include parents."
+            "Send separate customized emails to Students ('Dear {name}') and"
+            " Parents ('Dear Parent of {name}') when Include Parent is active."
         ),
         "points": [
+            (
+                "Edit the Student Email ('Dear {name}') and Parent Email ('Dear"
+                " Parent of {name}') independently before sending."
+            ),
             (
                 "Target individual student(s) in the active class or select"
                 " specific/all classes."
             ),
             (
-                "Toggle Include Parent to also send personal notifications to"
-                " each selected student's Parent Email."
-            ),
-            (
-                "Use presets or custom subject/body with {name}, {class_name},"
-                " {roll_no}, and {date}."
+                "Supports {name}, {class_name}, {roll_no}, and {date} in both"
+                " student and parent messages."
             ),
         ],
     },
@@ -413,7 +456,6 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   name = str(student.get("name", "Student")).strip()
   email = str(student.get("email", "")).strip()
   raw_parent = str(student.get("parent_email", "")).strip()
-  # Migrate legacy single-email records cleanly while keeping parent_email distinct
   parent_email = raw_parent if raw_parent else email
 
   has_pct = bool(student.get("has_attendance", False))
@@ -1236,12 +1278,16 @@ def dispatch_defaulter_emails(
 
 
 def send_personal_notification_emails(
-    notice_subject: str,
-    notice_body: str,
+    student_subject: str,
+    student_body: str,
+    parent_subject: str,
+    parent_body: str,
     target_pairs: list[tuple[dict, dict]],
     include_parent: bool,
     trigger_label: str,
 ) -> tuple[int, int, list[str]]:
+  """Sends personalized Student email ('Dear {name}') and, when include_parent is True,
+  a separate Parent email ('Dear Parent of {name}')."""
   sent_ok = 0
   sent_fail = 0
   errors: list[str] = []
@@ -1263,6 +1309,12 @@ def send_personal_notification_emails(
 
   today_str = str(date.today())
   per_class_stats: dict[str, dict] = {}
+
+  def _render_personal(tpl: str, rep: dict[str, str]) -> str:
+    txt = str(tpl)
+    for k, v in rep.items():
+      txt = txt.replace(f"{{{k}}}", v)
+    return txt
 
   try:
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
@@ -1294,16 +1346,25 @@ def send_personal_notification_emails(
             "roll_no": s_roll,
             "date": today_str,
         }
-        personalized_subj = str(notice_subject)
-        personalized_body = str(notice_body)
-        for k, v in replacements.items():
-          personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
-          personalized_body = personalized_body.replace(f"{{{k}}}", v)
 
-        # Build recipient list for this student: student email + optional parent email
-        addr_targets: list[tuple[str, str]] = []
+        # 1. Send Student-tailored email ("Dear {name}, ...")
         if is_valid_email(s_email):
-          addr_targets.append(("Student", s_email))
+          try:
+            msg_s = EmailMessage()
+            msg_s["Subject"] = _render_personal(student_subject, replacements)
+            msg_s["From"] = sender_email
+            msg_s["To"] = s_email
+            msg_s.set_content(_render_personal(student_body, replacements))
+            smtp.send_message(msg_s)
+            sent_ok += 1
+            stat_bucket["ok"] += 1
+            stat_bucket["names"].append(f"{s_name} [Student: {s_email}]")
+          except Exception as exc:
+            sent_fail += 1
+            stat_bucket["fail"] += 1
+            errors.append(
+                f"[{class_name}] {s_name} [Student {s_email}]: {exc}"
+            )
         else:
           sent_fail += 1
           stat_bucket["fail"] += 1
@@ -1312,36 +1373,31 @@ def send_personal_notification_emails(
               " Student Email"
           )
 
+        # 2. If Include Parent is toggled, send Parent-tailored email ("Dear Parent of {name}, ...")
         if include_parent:
           if is_valid_email(p_email):
-            if p_email.lower() != s_email.lower():
-              addr_targets.append(("Parent", p_email))
-            else:
-              addr_targets.append(("Parent/Student", p_email))
+            try:
+              msg_p = EmailMessage()
+              msg_p["Subject"] = _render_personal(parent_subject, replacements)
+              msg_p["From"] = sender_email
+              msg_p["To"] = p_email
+              msg_p.set_content(_render_personal(parent_body, replacements))
+              smtp.send_message(msg_p)
+              sent_ok += 1
+              stat_bucket["ok"] += 1
+              stat_bucket["names"].append(f"{s_name} [Parent: {p_email}]")
+            except Exception as exc:
+              sent_fail += 1
+              stat_bucket["fail"] += 1
+              errors.append(
+                  f"[{class_name}] {s_name} [Parent {p_email}]: {exc}"
+              )
           else:
             sent_fail += 1
             stat_bucket["fail"] += 1
             errors.append(
                 f"[{class_name}] {s_name} (Roll {s_roll}): Include Parent"
                 " selected, but Parent Email is missing or invalid"
-            )
-
-        for role_lbl, r_addr in addr_targets:
-          try:
-            msg = EmailMessage()
-            msg["Subject"] = personalized_subj
-            msg["From"] = sender_email
-            msg["To"] = r_addr
-            msg.set_content(personalized_body)
-            smtp.send_message(msg)
-            sent_ok += 1
-            stat_bucket["ok"] += 1
-            stat_bucket["names"].append(f"{s_name} [{role_lbl}: {r_addr}]")
-          except Exception as exc:
-            sent_fail += 1
-            stat_bucket["fail"] += 1
-            errors.append(
-                f"[{class_name}] {s_name} [{role_lbl} {r_addr}]: {exc}"
             )
 
       parent_tag = " + Parents" if include_parent else ""
@@ -1358,7 +1414,7 @@ def send_personal_notification_emails(
                 "date": today_str,
                 "trigger": (
                     f"{trigger_label}{parent_tag}:"
-                    f" {str(notice_subject).strip()[:32]}"
+                    f" {str(student_subject).strip()[:32]}"
                 ),
                 "cutoff": f"{st_info['threshold']}%",
                 "sent": int(st_info["ok"]),
@@ -1799,8 +1855,8 @@ if not st.session_state.logged_in:
             <p class="login-hero-sub">
                 Built for every teacher to save hours every week: upload marked
                 attendance files in boxes, auto-calculate overall %, send parent
-                low-attendance alerts &amp; personal emails, estimate recovery
-                classes, and trace every mail.
+                low-attendance alerts &amp; separate student/parent emails,
+                estimate recovery classes, and trace every mail.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -1812,8 +1868,8 @@ if not st.session_state.logged_in:
                     01 Send Attendance Alert • 02 Personal Notification Send Email • 03 Defaulter List • 04 Trace Emails • 05 Adding Student Info.
                 </div>
                 <div class="login-feature-item">
-                    <strong>👨‍👩‍👧 Parent &amp; Student Email Control</strong>
-                    Low-attendance alerts always go to Parent Email; personal emails let you include parents on demand.
+                    <strong>👨‍👩‍👧 Separate Student &amp; Parent Personalization</strong>
+                    Students receive 'Dear Student Name' while Parents receive 'Dear Parent of Student Name' with independent message editors.
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -2600,7 +2656,7 @@ elif st.session_state.current_view == "slot_2":
         st.rerun()
     with p_chk_col:
       inc_parent_val = st.checkbox(
-          "Also send to Parent Email",
+          "Also send separate Parent Email",
           value=bool(st.session_state.include_parent_in_personal),
           key="slot2_include_parent_chk",
       )
@@ -2621,16 +2677,16 @@ elif st.session_state.current_view == "slot_2":
         deliverable_addresses.append({
             "Class": c_name,
             "Roll No": r_no,
-            "Name": s_nm,
-            "Role": "Student",
+            "Student Name": s_nm,
+            "Recipient Type": "Student (Dear " + s_nm + ")",
             "Email": s_em,
         })
       if include_parent_active and is_valid_email(p_em):
         deliverable_addresses.append({
             "Class": c_name,
             "Roll No": r_no,
-            "Name": s_nm,
-            "Role": "Parent",
+            "Student Name": s_nm,
+            "Recipient Type": "Parent (Dear Parent of " + s_nm + ")",
             "Email": p_em,
         })
 
@@ -2638,7 +2694,11 @@ elif st.session_state.current_view == "slot_2":
       st.info(
           f"Selected Students: **{len(target_pairs)}** • Outgoing Emails:"
           f" **{len(deliverable_addresses)}**"
-          + (" *(Includes Parents)*" if include_parent_active else "")
+          + (
+              " *(Student + Separate Parent Mails)*"
+              if include_parent_active
+              else " *(Student Mails Only)*"
+          )
       )
 
     with st.expander("Preview Outgoing Recipients", expanded=False):
@@ -2652,25 +2712,111 @@ elif st.session_state.current_view == "slot_2":
         st.warning("No valid recipient email addresses in current selection.")
 
     preset_choice = st.selectbox(
-        "Quick Message Preset",
+        "Quick Message Preset (Auto-fills Student & Parent Editors)",
         options=list(PERSONAL_PRESETS.keys()),
         key="slot2_preset_select",
     )
-    preset_subj, preset_body = PERSONAL_PRESETS[preset_choice]
+    preset_cfg = PERSONAL_PRESETS[preset_choice]
 
-    notice_subject = st.text_input(
-        "Email Subject",
-        value=preset_subj.format(
-            class_name=active_cls["name"], date=str(date.today())
-        ),
-        key=f"slot2_subj_{preset_choice}",
+    st.caption(
+        "Placeholders available in both editors: `{name}` (Student Name),"
+        " `{class_name}`, `{roll_no}`, `{date}`."
     )
-    notice_body = st.text_area(
-        "Email Message",
-        value=preset_body,
-        height=175,
-        key=f"slot2_body_{preset_choice}",
+
+    if include_parent_active:
+      ed_col_student, ed_col_parent = st.columns(2, gap="large")
+    else:
+      ed_col_student = st.container()
+      ed_col_parent = None
+
+    with ed_col_student:
+      with st.container(border=True):
+        st.markdown("#### 🎓 Student Email Editor (`Dear {name}`)")
+        st.caption("Sent to each selected student's **Student Email**.")
+        student_subject = st.text_input(
+            "Student Email Subject",
+            value=preset_cfg["student_subject"].format(
+                name="{name}",
+                class_name=active_cls["name"],
+                date=str(date.today()),
+            ),
+            key=f"slot2_student_subj_{preset_choice}",
+        )
+        student_body = st.text_area(
+            "Student Email Message",
+            value=preset_cfg["student_body"],
+            height=180,
+            key=f"slot2_student_body_{preset_choice}",
+        )
+
+    if include_parent_active and ed_col_parent is not None:
+      with ed_col_parent:
+        with st.container(border=True):
+          st.markdown("#### 👨‍👩‍👧 Parent Email Editor (`Dear Parent of {name}`)")
+          st.caption("Sent to each selected student's **Parent Email**.")
+          parent_subject = st.text_input(
+              "Parent Email Subject",
+              value=preset_cfg["parent_subject"].format(
+                  name="{name}",
+                  class_name=active_cls["name"],
+                  date=str(date.today()),
+              ),
+              key=f"slot2_parent_subj_{preset_choice}",
+          )
+          parent_body = st.text_area(
+              "Parent Email Message",
+              value=preset_cfg["parent_body"],
+              height=180,
+              key=f"slot2_parent_body_{preset_choice}",
+          )
+    else:
+      parent_subject = preset_cfg["parent_subject"].format(
+          name="{name}",
+          class_name=active_cls["name"],
+          date=str(date.today()),
+      )
+      parent_body = preset_cfg["parent_body"]
+
+    # Live side-by-side preview using the first selected student
+    sample_student = (
+        target_pairs[0][1]
+        if target_pairs
+        else {"name": "Aadarsh Patil", "roll_no": "101"}
     )
+    sample_cls_name = (
+        target_pairs[0][0]["name"] if target_pairs else active_cls["name"]
+    )
+    sample_rep = {
+        "name": str(sample_student.get("name", "Student")).strip(),
+        "roll_no": str(sample_student.get("roll_no", "101")).strip(),
+        "class_name": sample_cls_name,
+        "date": str(date.today()),
+    }
+
+    def _preview_fill(txt: str) -> str:
+      out = str(txt)
+      for k, v in sample_rep.items():
+        out = out.replace(f"{{{k}}}", v)
+      return out
+
+    with st.expander(
+        f"👁️ Live Rendered Preview (Sample: {sample_rep['name']})",
+        expanded=False,
+    ):
+      if include_parent_active:
+        pv1, pv2 = st.columns(2, gap="large")
+        with pv1:
+          st.markdown("**🎓 Student Version:**")
+          st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
+          st.text(_preview_fill(student_body))
+        with pv2:
+          st.markdown("**👨‍👩‍👧 Parent Version:**")
+          st.markdown(f"*Subject:* {_preview_fill(parent_subject)}")
+          st.text(_preview_fill(parent_body))
+      else:
+        st.markdown("**🎓 Student Version:**")
+        st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
+        st.text(_preview_fill(student_body))
 
     if st.button(
         "📨 Send Personal Notification"
@@ -2680,16 +2826,22 @@ elif st.session_state.current_view == "slot_2":
         disabled=(len(deliverable_addresses) == 0),
         use_container_width=True,
     ):
-      if not notice_subject.strip() or not notice_body.strip():
-        st.warning("Please enter both subject and message.")
+      if not student_subject.strip() or not student_body.strip():
+        st.warning("Please enter both Student Email Subject and Message.")
+      elif include_parent_active and (
+          not parent_subject.strip() or not parent_body.strip()
+      ):
+        st.warning("Please enter both Parent Email Subject and Message.")
       else:
         with st.spinner(
             "Sending personal notification"
             f" ({len(deliverable_addresses)} email(s))..."
         ):
           ok, fail, errs = send_personal_notification_emails(
-              notice_subject=notice_subject.strip(),
-              notice_body=notice_body.strip(),
+              student_subject=student_subject.strip(),
+              student_body=student_body.strip(),
+              parent_subject=parent_subject.strip(),
+              parent_body=parent_body.strip(),
               target_pairs=target_pairs,
               include_parent=include_parent_active,
               trigger_label=scope_label,
