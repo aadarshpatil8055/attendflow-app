@@ -3,6 +3,7 @@ from email.message import EmailMessage
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -22,7 +23,7 @@ LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
 DEFAULT_STUDENTS_CLASS_1 = [
     {
         "roll_no": "101",
-        "name": "aadarsh patil",
+        "name": "Aadarsh Patil",
         "email": "aadarshpatil7620@gmail.com",
         "present_units": 0.0,
         "total_units": 0.0,
@@ -61,6 +62,49 @@ DEFAULT_STUDENTS_CLASS_2 = [
     },
 ]
 
+PERSONAL_PRESETS = {
+    "Custom Message": (
+        "Personal Notice ({date})",
+        (
+            "Dear {name} / Parent,\n\n"
+            "This is a personal update for {class_name} (Roll No:"
+            " {roll_no}):\n\n"
+            "[Write your message here]\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    ),
+    "Parent-Teacher Meeting": (
+        "Parent-Teacher Meeting Invitation — {class_name}",
+        (
+            "Dear Parent of {name} (Roll No: {roll_no}),\n\n"
+            "You are invited to a brief meeting regarding {name}'s progress"
+            " in {class_name} on {date}.\n"
+            "Please reply or contact the class office to confirm your"
+            " slot.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    ),
+    "Assignment / Lab Submission": (
+        "Pending Submission Reminder — {class_name}",
+        (
+            "Dear {name} (Roll No: {roll_no}),\n\n"
+            "This is a gentle reminder for {class_name} ({date}) to complete"
+            " and submit any pending assignment or lab work on time.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    ),
+    "Exam & Assessment Notice": (
+        "Upcoming Assessment Notice — {class_name}",
+        (
+            "Dear {name} / Parent,\n\n"
+            "Please note upcoming assessment schedule details for"
+            " {class_name} (Roll No: {roll_no}), issued on {date}.\n"
+            "Ensure all preparation materials are ready.\n\n"
+            "Regards,\nClass Teacher"
+        ),
+    ),
+}
+
 SLOTS_CONFIG = [
     {
         "id": "slot_1",
@@ -77,12 +121,12 @@ SLOTS_CONFIG = [
                 " with P/A, present_days/total_days, or attendance %."
             ),
             (
-                "Student emails are matched automatically from Slot 05 (Adding"
-                " Student Info) — no email column needed in attendance sheets."
+                "Emails are matched automatically from Slot 05 (Adding Student"
+                " Info)—no email column needed in attendance files."
             ),
             (
-                "Automatically sends low-attendance alerts when enabled, or send"
-                " manually anytime."
+                "Automatically sends low-attendance alert emails when enabled,"
+                " or trigger manually with live template preview."
             ),
         ],
     },
@@ -97,16 +141,16 @@ SLOTS_CONFIG = [
         ),
         "points": [
             (
-                "Choose individual student(s) in the active class or pick"
+                "Target individual student(s) in the active class or select"
                 " specific/all classes."
             ),
             (
-                "Edit subject and body freely using {name}, {class_name},"
-                " {roll_no}, and {date}."
+                "Use presets or write custom subject/body with {name},"
+                " {class_name}, {roll_no}, and {date}."
             ),
             (
-                "Every sent personal notification is logged automatically in"
-                " Slot 04 (Trace Emails)."
+                "Every sent personal notification is recorded in Slot 04 (Trace"
+                " Emails)."
             ),
         ],
     },
@@ -116,21 +160,21 @@ SLOTS_CONFIG = [
         "tag": "SHORTFALL ANALYTICS",
         "title": "Defaulter List",
         "summary": (
-            "View students strictly below the active class's attendance % limit"
-            " and export or email them."
+            "Inspect students below the class attendance limit, see recovery"
+            " classes needed, and export or email defaulters."
         ),
         "points": [
             (
-                "Shows every student in the active class below the class"
-                " attendance limit %."
+                "Lists students strictly below the active class's attendance"
+                " cutoff %."
             ),
             (
-                "Displays calculated overall attendance % and exact shortfall"
-                " %."
+                "Shows shortfall % and estimated consecutive present classes"
+                " needed to reach the cutoff."
             ),
             (
-                "Export the Defaulter List as CSV or send alert emails to all"
-                " defaulters."
+                "Download CSV or send low-attendance alert emails to all"
+                " defaulters in one click."
             ),
         ],
     },
@@ -140,19 +184,19 @@ SLOTS_CONFIG = [
         "tag": "DELIVERY AUDIT & LOGS",
         "title": "Trace Emails",
         "summary": (
-            "Trace all sent attendance alerts and personal notifications with"
-            " filters and CSV export."
+            "Trace all dispatched attendance alerts and personal notifications"
+            " with filters, diagnostics, and CSV export."
         ),
         "points": [
             (
-                "Shows total emails delivered, failed/skipped counts, and"
-                " batch summaries."
+                "Tracks sent counts, failed/skipped counts, timestamps, and"
+                " error notes."
             ),
             (
-                "Filter logs by class name or mail type (Attendance Alert vs."
+                "Filter logs by class or mail type (Attendance Alert vs."
                 " Personal Notification)."
             ),
-            ("Download the email trace log as CSV or clear history anytime."),
+            ("Export the trace log as CSV or clear history anytime."),
         ],
     },
     {
@@ -170,12 +214,11 @@ SLOTS_CONFIG = [
                 " active class."
             ),
             (
-                "Upload .csv or .xlsx student info to replace or merge by Roll"
-                " No."
+                "Import .csv or .xlsx rosters to replace or merge by Roll No."
             ),
             (
-                "Update student contact info while calculated overall % stays"
-                " read-only."
+                "Update student details while calculated overall % stays"
+                " protected from manual edits."
             ),
         ],
     },
@@ -671,6 +714,28 @@ def verify_gmail_login(sender_email: str, app_password: str) -> None:
     smtp.login(sender_email.strip(), cleaned_pw)
 
 
+def render_message_text(
+    template_str: str,
+    student_name: str,
+    attendance: float,
+    threshold: int,
+    class_name: str,
+    roll_no: str = "",
+) -> str:
+  values = {
+      "name": str(student_name),
+      "attendance": f"{float(attendance):.1f}",
+      "threshold": str(threshold),
+      "date": str(date.today()),
+      "class_name": str(class_name),
+      "roll_no": str(roll_no),
+  }
+  out = str(template_str)
+  for k, v in values.items():
+    out = out.replace(f"{{{k}}}", v)
+  return out
+
+
 def send_email_alert(
     student_name: str,
     attendance: float,
@@ -681,21 +746,14 @@ def send_email_alert(
     app_password: str,
     threshold: int,
     class_name: str,
+    roll_no: str = "",
 ) -> None:
-  att_str = f"{attendance:.1f}"
-  today_str = str(date.today())
-  values = {
-      "name": str(student_name),
-      "attendance": att_str,
-      "threshold": str(threshold),
-      "date": today_str,
-      "class_name": str(class_name),
-  }
-  subj = str(subject_line)
-  body = str(custom_message)
-  for k, v in values.items():
-    subj = subj.replace(f"{{{k}}}", v)
-    body = body.replace(f"{{{k}}}", v)
+  subj = render_message_text(
+      subject_line, student_name, attendance, threshold, class_name, roll_no
+  )
+  body = render_message_text(
+      custom_message, student_name, attendance, threshold, class_name, roll_no
+  )
 
   msg = EmailMessage()
   msg["Subject"] = subj
@@ -704,6 +762,10 @@ def send_email_alert(
   msg.set_content(body)
 
   cleaned_pw = normalize_app_password(app_password)
+  if not cleaned_pw:
+    raise ValueError(
+        "Gmail 16-character App Password is missing or could not be decrypted."
+    )
   with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
     smtp.starttls()
     smtp.login(sender_email.strip(), cleaned_pw)
@@ -920,6 +982,22 @@ def calculate_overall_from_files(
   return files_processed, updated_students, errors
 
 
+def estimate_recovery_classes(
+    present_u: float, total_u: float, threshold_pct: int
+) -> int:
+  target_ratio = float(threshold_pct) / 100.0
+  if target_ratio >= 1.0 or total_u <= 0:
+    return 0
+  if (present_u / total_u) >= target_ratio:
+    return 0
+  # Solve (present + x) / (total + x) >= target_ratio
+  denom = 1.0 - target_ratio
+  if denom <= 0:
+    return 0
+  needed = (target_ratio * total_u - present_u) / denom
+  return max(1, int(math.ceil(needed)))
+
+
 def init_state() -> None:
   if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
@@ -1006,6 +1084,8 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
     has_pct = bool(s.get("has_attendance", False))
+    pres_u = float(s.get("present_units", 0.0) or 0.0)
+    tot_u = float(s.get("total_units", 0.0) or 0.0)
     pct = (
         round(float(s.get("attendance_pct", 0.0) or 0.0), 1)
         if has_pct
@@ -1013,6 +1093,18 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
     )
     shortfall = round(max(0.0, float(cutoff) - pct), 1) if has_pct else 0.0
     is_defaulter = has_pct and (pct < cutoff)
+    recovery_cls = (
+        estimate_recovery_classes(pres_u, tot_u, cutoff) if is_defaulter else 0
+    )
+
+    if not has_pct:
+      status = "Pending Upload"
+    elif is_defaulter:
+      status = "Defaulter"
+    elif pct < cutoff + 5.0:
+      status = "Borderline"
+    else:
+      status = "Safe"
 
     rows.append({
         "roll_no": roll,
@@ -1020,12 +1112,9 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
         "email": email,
         "attendance": pct,
         "shortfall": shortfall,
+        "recovery_classes": recovery_cls,
         "has_attendance": has_pct,
-        "status": (
-            "Defaulter"
-            if is_defaulter
-            else ("Regular" if has_pct else "Pending Upload")
-        ),
+        "status": status,
     })
 
   return pd.DataFrame(rows)
@@ -1033,40 +1122,46 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
 
 def dispatch_defaulter_emails(
     defaulters_df: pd.DataFrame, trigger_label: str, class_obj: dict
-) -> tuple[int, int]:
+) -> tuple[int, int, list[str]]:
   sent_ok = 0
   sent_fail = 0
   sent_names = []
+  errors: list[str] = []
   threshold = int(class_obj.get("threshold", 75))
   class_name = str(class_obj.get("name", "Class"))
   today_str = str(date.today())
 
   for _, student in defaulters_df.iterrows():
     s_name = str(student.get("name", "Student"))
+    s_roll = str(student.get("roll_no", ""))
     s_email = str(student.get("email") or "").strip()
     s_att = float(student.get("attendance", 0.0))
 
-    if not s_email:
+    if not s_email or "@" not in s_email:
       sent_fail += 1
+      errors.append(f"{s_name}: missing or invalid email")
       continue
 
     try:
       send_email_alert(
-          s_name,
-          s_att,
-          s_email,
-          st.session_state.subject_template,
-          st.session_state.body_template,
-          st.session_state.teacher_email,
-          st.session_state.teacher_app_password,
+          student_name=s_name,
+          attendance=s_att,
+          parent_email=s_email,
+          subject_line=st.session_state.subject_template,
+          custom_message=st.session_state.body_template,
+          sender_email=st.session_state.teacher_email,
+          app_password=st.session_state.teacher_app_password,
           threshold=threshold,
           class_name=class_name,
+          roll_no=s_roll,
       )
       sent_ok += 1
       sent_names.append(f"{s_name} ({s_att}%)")
-    except Exception:
+    except Exception as exc:
       sent_fail += 1
+      errors.append(f"{s_name} ({s_email}): {exc}")
 
+  err_note = f" | Errors: {'; '.join(errors[:2])}" if errors else ""
   st.session_state.dispatch_history.insert(
       0,
       {
@@ -1074,7 +1169,7 @@ def dispatch_defaulter_emails(
           "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
-          "trigger": str(trigger_label),
+          "trigger": f"{trigger_label}{err_note}",
           "cutoff": f"{threshold}%",
           "sent": int(sent_ok),
           "failed": int(sent_fail),
@@ -1082,7 +1177,7 @@ def dispatch_defaulter_emails(
       },
   )
   save_persistent_data()
-  return sent_ok, sent_fail
+  return sent_ok, sent_fail, errors
 
 
 def send_personal_notification_emails(
@@ -1106,7 +1201,7 @@ def send_personal_notification_emails(
         len(target_pairs),
         [
             "Missing Teacher Gmail or saved 16-character Gmail App Password."
-            " Set or update your 16-character Gmail App Password first."
+            " Open the App Password Manager above to update it."
         ],
     )
 
@@ -1191,7 +1286,7 @@ def send_personal_notification_emails(
             },
         )
   except Exception as smtp_exc:
-    return 0, len(target_pairs), [f"Gmail SMTP connection failed: {smtp_exc}"]
+    return 0, len(target_pairs), [f"Gmail SMTP error: {smtp_exc}"]
 
   save_persistent_data()
   return sent_ok, sent_fail, errors
@@ -1215,7 +1310,7 @@ def render_app_password_manager(key_prefix: str) -> None:
     st.caption(
         "Saved automatically after your first sign-in so future logins only"
         " need your **Gmail** and **Portal Password**. Update it anytime"
-        " below if you generate a new 16-character Google App Password."
+        " below if needed."
     )
     with st.form(f"change_app_pw_form_{key_prefix}", clear_on_submit=True):
       new_pw_raw = st.text_input(
@@ -1237,7 +1332,7 @@ def render_app_password_manager(key_prefix: str) -> None:
         if not is_valid_16char_app_password(cleaned_new_pw):
           st.error(
               "Please enter a valid **16-character** alphanumeric Gmail App"
-              " Password (spaces/hyphens are ignored automatically)."
+              " Password."
           )
         else:
           if verify_smtp_chk:
@@ -1274,7 +1369,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
   current_id = active_cls["id"]
 
   with st.container(border=True):
-    st.markdown("#### 🏫 Active Class Setup (Separate Roster & Alert Limit)")
+    st.markdown("#### 🏫 Active Class Setup")
     c1, c2, c3, c4 = st.columns(
         [1.25, 1.45, 0.85, 1.15], vertical_alignment="bottom"
     )
@@ -1391,10 +1486,10 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 
 
 # ==========================================
-# PAGE CONFIG & PROFESSIONAL STUDIO STYLING
+# PAGE CONFIG & STYLING
 # ==========================================
 st.set_page_config(
-    page_title="AttendFlow • Class Teacher Workload & Mail Studio",
+    page_title="AttendFlow • Class Teacher Studio",
     page_icon="🌿",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1423,7 +1518,7 @@ st.markdown(
     }
 
     [data-testid="stVerticalBlockBorderWrapper"] {
-        background: rgba(255, 255, 255, 0.94);
+        background: rgba(255, 255, 255, 0.95);
         border-radius: 16px !important;
         border: 1px solid #e2e8f0 !important;
         box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.08);
@@ -1437,25 +1532,13 @@ st.markdown(
         font-weight: 600 !important;
         border-radius: 10px !important;
         box-shadow: 0 6px 16px -6px rgba(13, 148, 136, 0.55);
-        transition: transform 0.15s ease, box-shadow 0.15s ease;
-    }
-    .stButton > button[kind="primary"]:hover,
-    .stFormSubmitButton > button[kind="primary"]:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 10px 20px -6px rgba(13, 148, 136, 0.65);
-    }
-
-    .stButton > button[kind="secondary"] {
-        border-radius: 10px !important;
-        border: 1px solid #cbd5e1 !important;
-        font-weight: 600 !important;
     }
 
     .login-hero {
         background: linear-gradient(145deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
         border: 1px solid rgba(255, 255, 255, 0.18);
         border-radius: 22px;
-        padding: 2.25rem 2.05rem;
+        padding: 2.15rem 1.95rem;
         color: #ffffff;
         box-shadow: 0 24px 44px -18px rgba(4, 47, 46, 0.65);
         height: 100%;
@@ -1474,7 +1557,7 @@ st.markdown(
         margin-bottom: 1rem;
     }
     .login-hero-title {
-        font-size: 2.05rem;
+        font-size: 2.0rem;
         font-weight: 800;
         line-height: 1.16;
         letter-spacing: -0.03em;
@@ -1482,39 +1565,38 @@ st.markdown(
         color: #ffffff;
     }
     .login-hero-sub {
-        font-size: 0.96rem;
-        line-height: 1.58;
+        font-size: 0.95rem;
+        line-height: 1.56;
         color: #d1fae5;
-        margin: 0 0 1.35rem 0;
+        margin: 0 0 1.25rem 0;
     }
     .login-feature-list {
         display: flex;
         flex-direction: column;
-        gap: 0.78rem;
-        margin-top: 0.45rem;
+        gap: 0.72rem;
     }
     .login-feature-item {
         background: rgba(255, 255, 255, 0.08);
         border: 1px solid rgba(255, 255, 255, 0.15);
         border-radius: 14px;
-        padding: 0.82rem 1rem;
-        font-size: 0.88rem;
+        padding: 0.78rem 0.98rem;
+        font-size: 0.87rem;
         color: #ecfdf5;
     }
     .login-feature-item strong {
         color: #ffffff;
         display: block;
-        margin-bottom: 0.15rem;
-        font-size: 0.92rem;
+        margin-bottom: 0.12rem;
+        font-size: 0.91rem;
     }
 
     .studio-banner {
         background: linear-gradient(125deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
         border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: 18px;
-        padding: 1.45rem 1.8rem;
+        padding: 1.4rem 1.75rem;
         color: #ffffff;
-        margin-bottom: 1.25rem;
+        margin-bottom: 1.2rem;
         box-shadow: 0 14px 30px -12px rgba(6, 78, 59, 0.45);
     }
     .studio-banner-row {
@@ -1525,28 +1607,28 @@ st.markdown(
         gap: 0.85rem;
     }
     .studio-brand {
-        font-size: 0.76rem;
+        font-size: 0.75rem;
         text-transform: uppercase;
         letter-spacing: 0.12em;
         color: #a7f3d0;
         font-weight: 700;
-        margin-bottom: 0.28rem;
+        margin-bottom: 0.25rem;
     }
     .studio-title {
         margin: 0;
-        font-size: 1.68rem;
+        font-size: 1.65rem;
         font-weight: 800;
         letter-spacing: -0.025em;
     }
     .studio-sub {
-        margin: 0.32rem 0 0 0;
+        margin: 0.3rem 0 0 0;
         color: #d1fae5;
-        font-size: 0.92rem;
+        font-size: 0.9rem;
     }
     .studio-badge {
         background: rgba(255, 255, 255, 0.14);
         border: 1px solid rgba(255, 255, 255, 0.25);
-        padding: 0.4rem 0.92rem;
+        padding: 0.38rem 0.9rem;
         border-radius: 999px;
         font-size: 0.82rem;
         font-weight: 600;
@@ -1580,7 +1662,7 @@ st.markdown(
     }
     .module-title-only {
         margin: 0.1rem 0 0 0;
-        font-size: 1.18rem;
+        font-size: 1.16rem;
         font-weight: 700;
         color: #0f172a;
     }
@@ -1604,28 +1686,6 @@ st.markdown(
         font-size: 0.89rem;
         line-height: 1.58;
     }
-
-    @media (max-width: 768px) {
-        .block-container {
-            padding-left: 0.75rem;
-            padding-right: 0.75rem;
-            padding-top: 0.85rem;
-        }
-        .login-hero {
-            padding: 1.4rem 1.25rem;
-            border-radius: 16px;
-        }
-        .login-hero-title {
-            font-size: 1.48rem;
-        }
-        .studio-banner {
-            padding: 1.15rem 1.2rem;
-            border-radius: 14px;
-        }
-        .studio-title {
-            font-size: 1.32rem;
-        }
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -1634,7 +1694,7 @@ st.markdown(
 init_state()
 
 # ==========================================
-# PAGE 1: TEACHER PORTAL LOGIN & FIRST-TIME SETUP
+# PAGE 1: TEACHER LOGIN & FIRST-TIME SETUP
 # ==========================================
 if not st.session_state.logged_in:
   db_connected = bool(get_database_url())
@@ -1653,29 +1713,29 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">🌿 AttendFlow • Class Teacher Studio</div>
-            <h1 class="login-hero-title">Attendance Alerts, Personal Mails &amp; Defaulter Tracking</h1>
+            <div class="login-pill">🌿 AttendFlow • Futuristic Teacher Studio</div>
+            <h1 class="login-hero-title">Smart Attendance Alerts, Personal Mails &amp; Defaulter Insights</h1>
             <p class="login-hero-sub">
-                Built to reduce class teacher workload: drop marked attendance
-                files in boxes, auto-calculate overall attendance %, send
-                attendance alerts &amp; personal emails, review defaulters,
-                and trace every sent email.
+                Built for every teacher to save hours every week: upload marked
+                attendance files in boxes, auto-calculate overall %, send alerts
+                &amp; personal emails, estimate recovery classes, and trace every
+                mail.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
-                    <strong>🔑 Save Once, Sign In Fast</strong>
-                    Save your 16-character Gmail App Password on first setup; sign in next time using only your Gmail and portal password.
+                    <strong>🔑 One-Time 16-Char App Password Setup</strong>
+                    Save your Gmail App Password once; sign in next time using only Gmail and Portal Password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📦 Dedicated Teacher Slots</strong>
+                    <strong>📦 5 Focused Teacher Slots</strong>
                     01 Send Attendance Alert • 02 Personal Notification Send Email • 03 Defaulter List • 04 Trace Emails • 05 Adding Student Info.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📊 Zero Manual % Editing</strong>
-                    Drop marked attendance sheets (P/A or days) and let AttendFlow compute overall % and match student emails automatically.
+                    <strong>⚡ Recovery &amp; Trace Intelligence</strong>
+                    See how many classes a defaulter needs to recover, preview rendered emails, and audit every dispatch.
                 </div>
             </div>
-            <div style="margin-top: 1.35rem; font-size: 0.8rem; color: #a7f3d0;">
+            <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #a7f3d0;">
                 Status: {storage_badge}
             </div>
         </div>
@@ -1721,11 +1781,6 @@ if not st.session_state.logged_in:
             placeholder="Enter your portal password",
             key="si_pwd_input",
         )
-        st.caption(
-            "Your saved 16-character Gmail App Password is loaded"
-            " automatically after sign-in—no need to re-type it here."
-        )
-
         clean_si_email = si_email.strip().lower()
 
         if st.button(
@@ -1749,14 +1804,10 @@ if not st.session_state.logged_in:
             if not rec and not acct:
               st.info(
                   f"No account found for **{clean_si_email}** yet. Switch to"
-                  " **First-Time Setup** to register and save your 16-character"
-                  " Gmail App Password."
+                  " **First-Time Setup**."
               )
             elif not verify_password(si_pwd, pw_record):
-              st.error(
-                  "Incorrect portal password. Try again or switch to **Reset"
-                  " Password**."
-              )
+              st.error("Incorrect portal password.")
             else:
               saved_enc_pw = str(
                   rec.get("encrypted_app_password")
@@ -1767,9 +1818,10 @@ if not st.session_state.logged_in:
                   )
                   or ""
               ).strip()
-              loaded_app_pw = decrypt_app_password(saved_enc_pw)
               st.session_state.teacher_email = clean_si_email
-              st.session_state.teacher_app_password = loaded_app_pw
+              st.session_state.teacher_app_password = decrypt_app_password(
+                  saved_enc_pw
+              )
               st.session_state.logged_in = True
               st.session_state.current_view = "hub"
               save_persistent_data(clean_si_email)
@@ -1785,7 +1837,7 @@ if not st.session_state.logged_in:
         ca_pwd = st.text_input(
             "Create Portal Password",
             type="password",
-            placeholder="Minimum 4 characters (used for future logins)",
+            placeholder="Minimum 4 characters",
             key="ca_pwd_input",
         )
         ca_confirm = st.text_input(
@@ -1802,11 +1854,7 @@ if not st.session_state.logged_in:
             key="ca_app_pass_input",
         )
         cleaned_ca_app = normalize_app_password(ca_app_pass)
-        st.caption(
-            f"App Password length: **{len(cleaned_ca_app)} / 16** characters"
-            " (saved securely for future logins)"
-        )
-
+        st.caption(f"App Password length: **{len(cleaned_ca_app)} / 16**")
         clean_ca_email = ca_email.strip().lower()
 
         if st.button(
@@ -1818,9 +1866,7 @@ if not st.session_state.logged_in:
           if not clean_ca_email or "@" not in clean_ca_email:
             st.warning("Please enter a valid Gmail address.")
           elif len(ca_pwd) < 4:
-            st.warning(
-                "Please choose a portal password with at least 4 characters."
-            )
+            st.warning("Portal password must be at least 4 characters.")
           elif ca_pwd != ca_confirm:
             st.error("Portal passwords do not match.")
           elif not is_valid_16char_app_password(cleaned_ca_app):
@@ -1835,8 +1881,7 @@ if not st.session_state.logged_in:
             ):
               st.warning(
                   f"**{clean_ca_email}** already has an account. Switch to"
-                  " **Sign In** (using Gmail + Portal Password) or **Reset"
-                  " Password**."
+                  " **Sign In** or **Reset Password**."
               )
             else:
               enc_pw = encrypt_app_password(cleaned_ca_app)
@@ -1854,7 +1899,7 @@ if not st.session_state.logged_in:
               if db_connected and not saved_ok:
                 st.error(
                     st.session_state.db_status_msg
-                    or "Failed to save new account to Supabase."
+                    or "Failed to save account to database."
                 )
               else:
                 st.session_state.logged_in = True
@@ -1881,13 +1926,12 @@ if not st.session_state.logged_in:
             key="rp_confirm_input",
         )
         rp_app_pass = st.text_input(
-            "New 16-Character Gmail App Password (optional — leave blank to keep saved one)",
+            "New 16-Character Gmail App Password (optional)",
             type="password",
-            placeholder="xxxx xxxx xxxx xxxx (leave blank to keep existing)",
+            placeholder="Leave blank to keep saved one",
             max_chars=24,
             key="rp_app_pass_input",
         )
-
         clean_rp_email = rp_email.strip().lower()
         cleaned_rp_app = normalize_app_password(rp_app_pass)
 
@@ -1906,10 +1950,7 @@ if not st.session_state.logged_in:
           elif cleaned_rp_app and not is_valid_16char_app_password(
               cleaned_rp_app
           ):
-            st.error(
-                "If entering a new Gmail App Password, it must be **16"
-                " characters**."
-            )
+            st.error("New Gmail App Password must be **16 characters**.")
           else:
             rec = ensure_email_loaded(clean_rp_email, force_reload=True)
             existing_enc = str(
@@ -1939,23 +1980,13 @@ if not st.session_state.logged_in:
             if db_connected and not saved_ok:
               st.error(
                   st.session_state.db_status_msg
-                  or "Failed to save updated password to Supabase."
+                  or "Failed to save updated password."
               )
             else:
               st.session_state.logged_in = True
               st.session_state.current_view = "hub"
               st.rerun()
 
-      with st.expander("ℹ️ How Login & 16-Character App Password Work"):
-        st.markdown(
-            "- **First-Time Setup:** Enter your Gmail, create a portal"
-            " password, and enter your **16-character Gmail App Password**."
-            " It is saved encrypted to your workspace.\n"
-            "- **Next Logins:** Switch to **Sign In** and enter only your"
-            " **Gmail** and **Portal Password**.\n"
-            "- **Change Anytime:** Once signed in, open **Gmail 16-Character"
-            " App Password Manager** inside the web app to update it anytime."
-        )
   st.stop()
 
 ensure_email_loaded(st.session_state.teacher_email)
@@ -1973,7 +2004,7 @@ defaulters_df = (
 )
 
 # ==========================================
-# PAGE 2: MAIN HUB (RELATED TITLES ONLY — SLOT INFO INSIDE EACH SLOT)
+# PAGE 2: MAIN HUB (TITLES ONLY)
 # ==========================================
 if st.session_state.current_view == "hub":
   st.markdown(
@@ -2001,21 +2032,15 @@ if st.session_state.current_view == "hub":
   with st.container(border=True):
     tc1, tc2, tc3 = st.columns([2.4, 0.95, 0.95], vertical_alignment="center")
     with tc1:
-      st.caption("Open any slot below.")
+      st.caption("Select a slot below to open it.")
     with tc2:
       if st.button(
-          "🔄 Clear %",
-          key="hub_clear_pct_btn",
-          use_container_width=True,
+          "🔄 Clear %", key="hub_clear_pct_btn", use_container_width=True
       ):
         clear_active_class_percentages()
         st.rerun()
     with tc3:
-      if st.button(
-          "🚪 Logout",
-          key="hub_logout_btn",
-          use_container_width=True,
-      ):
+      if st.button("🚪 Logout", key="hub_logout_btn", use_container_width=True):
         logout_teacher_session()
         st.rerun()
 
@@ -2066,7 +2091,7 @@ if st.session_state.current_view == "hub":
   st.stop()
 
 # ==========================================
-# PAGE 3: SUB-PAGES FOR EACH SLOT (SLOT INFO SHOWN INSIDE)
+# PAGE 3: SUB-PAGES FOR EACH SLOT
 # ==========================================
 active_slot_meta = next(
     (s for s in SLOTS_CONFIG if s["id"] == st.session_state.current_view),
@@ -2092,11 +2117,7 @@ nav_cols = st.columns(
     [1.15, 0.8, 0.8, 0.8, 0.8, 0.8, 0.85, 0.85], gap="small"
 )
 with nav_cols[0]:
-  if st.button(
-      "⬅️ All Slots",
-      key="sp_nav_hub",
-      use_container_width=True,
-  ):
+  if st.button("⬅️ All Slots", key="sp_nav_hub", use_container_width=True):
     st.session_state.current_view = "hub"
     st.rerun()
 
@@ -2113,20 +2134,12 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
       st.rerun()
 
 with nav_cols[6]:
-  if st.button(
-      "🔄 Clear %",
-      key="sp_clear_pct_btn",
-      use_container_width=True,
-  ):
+  if st.button("🔄 Clear %", key="sp_clear_pct_btn", use_container_width=True):
     clear_active_class_percentages()
     st.rerun()
 
 with nav_cols[7]:
-  if st.button(
-      "🚪 Logout",
-      key="sp_logout_btn",
-      use_container_width=True,
-  ):
+  if st.button("🚪 Logout", key="sp_logout_btn", use_container_width=True):
     logout_teacher_session()
     st.rerun()
 
@@ -2154,7 +2167,6 @@ if st.session_state.last_banner_msg:
   st.success(str(st.session_state.last_banner_msg))
 
 st.write("")
-
 class_students = active_cls.get("students", [])
 
 # ------------------------------------------
@@ -2167,9 +2179,9 @@ if st.session_state.current_view == "slot_1":
     with st.container(border=True):
       st.subheader("📦 Marked Attendance Upload Boxes")
       st.caption(
-          f"Add marked attendance files (.csv or .xlsx) for"
-          f" **{active_cls['name']}**. Emails are matched automatically from"
-          " **Slot 05 (Adding Student Info)**."
+          f"Drop marked attendance files (.csv or .xlsx) for"
+          f" **{active_cls['name']}**. Emails match automatically from **Slot"
+          " 05**."
       )
 
       marked_batch_files = st.file_uploader(
@@ -2228,16 +2240,18 @@ if st.session_state.current_view == "slot_1":
             with st.spinner(
                 "Overall % calculated — sending attendance alert emails..."
             ):
-              ok, fail = dispatch_defaulter_emails(
+              ok, fail, send_errs = dispatch_defaulter_emails(
                   new_defaulters,
                   trigger_label="Auto After Marked Attendance Upload",
                   class_obj=active_cls,
               )
             st.session_state.last_banner_msg = (
-                f"[{active_cls['name']}] Calculated overall attendance from"
-                f" {files_ok} file(s) for {studs_ok} student(s) • Sent {ok}"
-                f" attendance alert email(s) ({fail} failed)."
+                f"[{active_cls['name']}] Calculated {files_ok} file(s) for"
+                f" {studs_ok} student(s) • Sent {ok} alert(s), {fail}"
+                " failed."
             )
+            for s_err in send_errs[:5]:
+              st.error(s_err)
           else:
             st.session_state.last_banner_msg = (
                 f"[{active_cls['name']}] Calculated overall attendance from"
@@ -2250,14 +2264,17 @@ if st.session_state.current_view == "slot_1":
 
     with st.container(border=True):
       st.subheader(f"Calculated Overall Attendance — {active_cls['name']}")
-      st.caption(
-          "Read-only preview of calculated overall % for all students in this"
-          " class."
-      )
       if not summary_df.empty:
         st.dataframe(
             summary_df[
-                ["roll_no", "name", "email", "attendance", "shortfall", "status"]
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "attendance",
+                    "shortfall",
+                    "status",
+                ]
             ],
             use_container_width=True,
             hide_index=True,
@@ -2271,20 +2288,18 @@ if st.session_state.current_view == "slot_1":
                 "shortfall": st.column_config.NumberColumn(
                     "Shortfall %", format="%.1f%%"
                 ),
-                "status": "Status",
+                "status": "Risk Tier",
             },
         )
       else:
-        st.info(
-            "No students in this class yet. Add student info in **Slot 05**."
-        )
+        st.info("No students in this class yet. Add student info in **Slot 05**.")
 
   with col_tpl:
     with st.container(border=True):
-      st.subheader("✉️ Attendance Alert Email Template & Manual Send")
+      st.subheader("✉️ Attendance Alert Template & Live Preview")
       st.caption(
-          "Placeholders supported: `{name}`, `{class_name}`, `{attendance}`,"
-          " `{threshold}`, `{date}`."
+          "Placeholders: `{name}`, `{class_name}`, `{roll_no}`,"
+          " `{attendance}`, `{threshold}`, `{date}`."
       )
 
       subj_in = st.text_input(
@@ -2295,9 +2310,41 @@ if st.session_state.current_view == "slot_1":
       body_in = st.text_area(
           "Attendance Alert Message",
           value=st.session_state.body_template,
-          height=175,
+          height=155,
           key="tpl_body_input_slot1",
       )
+
+      sample_name = (
+          str(defaulters_df.iloc[0]["name"])
+          if not defaulters_df.empty
+          else "Aadarsh Patil"
+      )
+      sample_att = (
+          float(defaulters_df.iloc[0]["attendance"])
+          if not defaulters_df.empty
+          else 55.6
+      )
+      sample_roll = (
+          str(defaulters_df.iloc[0]["roll_no"])
+          if not defaulters_df.empty
+          else "101"
+      )
+
+      with st.expander("👁️ Live Email Preview", expanded=False):
+        st.markdown(
+            "**Subject:**"
+            f" {render_message_text(subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
+        )
+        st.text(
+            render_message_text(
+                body_in,
+                sample_name,
+                sample_att,
+                class_threshold,
+                active_cls["name"],
+                sample_roll,
+            )
+        )
 
       b1, b2 = st.columns(2)
       with b1:
@@ -2322,12 +2369,14 @@ if st.session_state.current_view == "slot_1":
           st.session_state.subject_template = subj_in
           st.session_state.body_template = body_in
           with st.spinner("Sending attendance alert emails..."):
-            ok, fail = dispatch_defaulter_emails(
+            ok, fail, send_errs = dispatch_defaulter_emails(
                 defaulters_df,
                 trigger_label="Manual Attendance Alert Send",
                 class_obj=active_cls,
             )
           st.success(f"Sent {ok} attendance alert email(s), {fail} failed.")
+          for s_err in send_errs[:5]:
+            st.error(s_err)
 
 # ------------------------------------------
 # SLOT 02: PERSONAL NOTIFICATION SEND EMAIL
@@ -2338,11 +2387,6 @@ elif st.session_state.current_view == "slot_2":
 
   with st.container(border=True):
     st.subheader("Personal Notification Send Email")
-    st.caption(
-        "Send a personal email to **selected individual student(s)**, a"
-        " **separate class**, or **all classes at once**. Placeholders:"
-        " `{name}`, `{class_name}`, `{roll_no}`, `{date}`."
-    )
 
     recipient_scope = st.radio(
         "Select Recipient Scope",
@@ -2419,14 +2463,14 @@ elif st.session_state.current_view == "slot_2":
         )
       with sc_col2:
         st.button(
-            "☑️ Select All Classes",
+            "☑️ All Classes",
             key="slot2_select_all_btn",
             on_click=_select_all_classes_slot2,
             use_container_width=True,
         )
       with sc_col3:
         st.button(
-            "🎯 Active Class Only",
+            "🎯 Active Class",
             key="slot2_active_only_btn",
             on_click=_select_active_class_slot2,
             use_container_width=True,
@@ -2451,53 +2495,30 @@ elif st.session_state.current_view == "slot_2":
         for (c, s) in target_pairs
         if "@" in str(s.get("email") or "").strip()
     ]
-
     st.info(
-        f"Selected Recipients: **{len(target_pairs)}** • Valid Email"
-        f" Addresses: **{len(valid_pairs)}**"
+        f"Selected: **{len(target_pairs)}** • Valid Emails:"
+        f" **{len(valid_pairs)}**"
     )
 
-    with st.expander("Preview Selected Recipients", expanded=False):
-      if target_pairs:
-        preview_rows = []
-        for idx, (c, s) in enumerate(target_pairs):
-          preview_rows.append({
-              "Class": c["name"],
-              "Roll No": str(s.get("roll_no", idx + 101)).strip(),
-              "Name": str(s.get("name", "Student")).strip(),
-              "Email": str(s.get("email") or "").strip(),
-          })
-        st.dataframe(
-            pd.DataFrame(preview_rows),
-            use_container_width=True,
-            hide_index=True,
-        )
-      else:
-        st.warning("No recipients selected yet.")
-
-    default_subj = (
-        f"Personal Notice from Class Teacher ({date.today()})"
-        if recipient_scope == "Individual Student(s) in Active Class"
-        else f"Class Notice for {active_cls['name']} ({date.today()})"
+    preset_choice = st.selectbox(
+        "Quick Message Preset",
+        options=list(PERSONAL_PRESETS.keys()),
+        key="slot2_preset_select",
     )
-    default_body = (
-        "Dear {name} / Parent,\n\n"
-        "This is a personal message regarding {class_name} (Roll No:"
-        " {roll_no}):\n\n"
-        "[Write your personal message here]\n\n"
-        "Regards,\nClass Teacher"
-    )
+    preset_subj, preset_body = PERSONAL_PRESETS[preset_choice]
 
     notice_subject = st.text_input(
-        "Email Subject (Editable)",
-        value=default_subj,
-        key="slot2_notice_subject_input",
+        "Email Subject",
+        value=preset_subj.format(
+            class_name=active_cls["name"], date=str(date.today())
+        ),
+        key=f"slot2_subj_{preset_choice}",
     )
     notice_body = st.text_area(
-        "Email Message (Editable)",
-        value=default_body,
-        height=180,
-        key="slot2_notice_body_input",
+        "Email Message",
+        value=preset_body,
+        height=175,
+        key=f"slot2_body_{preset_choice}",
     )
 
     if st.button(
@@ -2508,7 +2529,7 @@ elif st.session_state.current_view == "slot_2":
         use_container_width=True,
     ):
       if not notice_subject.strip() or not notice_body.strip():
-        st.warning("Please enter both an email subject and message.")
+        st.warning("Please enter both subject and message.")
       else:
         with st.spinner(
             f"Sending personal notification to {len(valid_pairs)}"
@@ -2526,10 +2547,7 @@ elif st.session_state.current_view == "slot_2":
               " skipped/failed)."
           )
         else:
-          st.error(
-              f"Could not send email ({fail} failed). Check your Gmail App"
-              " Password and student emails."
-          )
+          st.error(f"Could not send email ({fail} failed).")
         for err_msg in errs[:8]:
           st.warning(err_msg)
 
@@ -2540,8 +2558,9 @@ elif st.session_state.current_view == "slot_3":
   with st.container(border=True):
     st.subheader(f"Defaulter List — {active_cls['name']}")
     st.caption(
-        f"Students in {active_cls['name']} strictly below {class_threshold}%"
-        " overall attendance."
+        f"Students strictly below {class_threshold}% overall attendance. 'Est."
+        " Classes Needed' estimates consecutive present units required to reach"
+        f" {class_threshold}%."
     )
 
     calc_count = (
@@ -2549,14 +2568,13 @@ elif st.session_state.current_view == "slot_3":
     )
     if summary_df.empty or calc_count == 0:
       st.info(
-          f"No marked attendance calculated for **{active_cls['name']}**"
-          " yet. Upload marked attendance files in **Slot 01 (Send Attendance"
-          " Alert)** first."
+          f"No marked attendance calculated for **{active_cls['name']}** yet."
+          " Drop marked attendance files in **Slot 01** first."
       )
     elif defaulters_df.empty:
       st.success(
           f"Zero defaulters in {active_cls['name']}! All students meet or"
-          f" exceed {class_threshold}% overall attendance."
+          f" exceed {class_threshold}%."
       )
     else:
       st.dataframe(
@@ -2567,6 +2585,7 @@ elif st.session_state.current_view == "slot_3":
                   "email",
                   "attendance",
                   "shortfall",
+                  "recovery_classes",
               ]
           ],
           use_container_width=True,
@@ -2576,10 +2595,13 @@ elif st.session_state.current_view == "slot_3":
               "name": "Student Name",
               "email": "Email ID",
               "attendance": st.column_config.NumberColumn(
-                  "Overall Attendance %", format="%.1f%%"
+                  "Overall %", format="%.1f%%"
               ),
               "shortfall": st.column_config.NumberColumn(
                   "Shortfall %", format="%.1f%%"
+              ),
+              "recovery_classes": st.column_config.NumberColumn(
+                  "Est. Classes Needed", format="%d"
               ),
           },
       )
@@ -2589,7 +2611,15 @@ elif st.session_state.current_view == "slot_3":
         st.download_button(
             "⬇️ Download Defaulter List (CSV)",
             data=defaulters_df[
-                ["roll_no", "name", "email", "attendance", "shortfall", "status"]
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                    "status",
+                ]
             ]
             .to_csv(index=False)
             .encode("utf-8"),
@@ -2608,12 +2638,14 @@ elif st.session_state.current_view == "slot_3":
             use_container_width=True,
         ):
           with st.spinner("Sending defaulter alert emails..."):
-            ok, fail = dispatch_defaulter_emails(
+            ok, fail, send_errs = dispatch_defaulter_emails(
                 defaulters_df,
                 trigger_label="Defaulter List Direct Alert",
                 class_obj=active_cls,
             )
           st.success(f"Sent {ok} email(s), {fail} failed.")
+          for s_err in send_errs[:5]:
+            st.error(s_err)
 
 # ------------------------------------------
 # SLOT 04: TRACE EMAILS
@@ -2628,9 +2660,8 @@ elif st.session_state.current_view == "slot_4":
 
     if not history_list:
       st.info(
-          "No emails have been sent yet. Dispatches from **Slot 01 (Send"
-          " Attendance Alert)**, **Slot 02 (Personal Notification Send Email)**,"
-          " and **Slot 03 (Defaulter List)** will appear here automatically."
+          "No emails traced yet. Dispatches from **Slot 01**, **Slot 02**, and"
+          " **Slot 03** appear here automatically."
       )
     else:
       hist_df = pd.DataFrame(history_list)
@@ -2647,10 +2678,10 @@ elif st.session_state.current_view == "slot_4":
       )
 
       t1, t2, t3, t4 = st.columns(4)
-      t1.metric("Total Emails Delivered", total_sent)
+      t1.metric("Emails Delivered", total_sent)
       t2.metric("Failed / Skipped", total_failed)
-      t3.metric("Attendance Alert Batches", alert_dispatches)
-      t4.metric("Personal Notification Batches", personal_dispatches)
+      t3.metric("Alert Batches", alert_dispatches)
+      t4.metric("Personal Batches", personal_dispatches)
 
       st.divider()
       f1, f2 = st.columns(2)
@@ -2659,18 +2690,14 @@ elif st.session_state.current_view == "slot_4":
             hist_df["class_name"].dropna().astype(str).unique().tolist()
         )
         sel_class_filter = st.selectbox(
-            "Filter by Class",
-            options=class_options,
-            key="trace_class_filter",
+            "Filter by Class", options=class_options, key="trace_class_filter"
         )
       with f2:
         type_options = ["All Mail Types"] + sorted(
             hist_df["mail_type"].dropna().astype(str).unique().tolist()
         )
         sel_type_filter = st.selectbox(
-            "Filter by Mail Type",
-            options=type_options,
-            key="trace_type_filter",
+            "Filter by Mail Type", options=type_options, key="trace_type_filter"
         )
 
       filtered_hist = hist_df.copy()
@@ -2701,16 +2728,6 @@ elif st.session_state.current_view == "slot_4":
           filtered_hist[display_cols],
           use_container_width=True,
           hide_index=True,
-          column_config={
-              "timestamp": "Timestamp",
-              "mail_type": "Mail Type",
-              "class_name": "Class",
-              "trigger": "Action / Subject",
-              "cutoff": "Limit %",
-              "sent": "Sent",
-              "failed": "Failed",
-              "recipients": "Recipients",
-          },
       )
 
       ex_col1, ex_col2 = st.columns([1.5, 1.0])
@@ -2770,8 +2787,8 @@ elif st.session_state.current_view == "slot_5":
     with st.container(border=True):
       st.subheader("📥 Bulk Upload Student Info (.csv / .xlsx)")
       st.caption(
-          f"Upload a spreadsheet for **{active_cls['name']}** with columns:"
-          " `name`, `email`, and optional `roll_no`."
+          f"Upload a spreadsheet for **{active_cls['name']}** with `name`,"
+          " `email`, and optional `roll_no`."
       )
       info_file = st.file_uploader(
           "Upload Student Info File (.csv or .xlsx)",
@@ -2871,8 +2888,8 @@ elif st.session_state.current_view == "slot_5":
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
       st.caption(
-          "Edit Roll No, Name, or Email ID as needed. Overall % is read-only"
-          " and calculated automatically from Slot 01."
+          "Edit Roll No, Name, or Email ID. Overall % is read-only and"
+          " calculated automatically from Slot 01."
       )
       if not summary_df.empty:
         edit_df = summary_df[
@@ -2890,7 +2907,7 @@ elif st.session_state.current_view == "slot_5":
                 "attendance": st.column_config.NumberColumn(
                     "Overall %", disabled=True, format="%.1f%%"
                 ),
-                "status": st.column_config.TextColumn("Status", disabled=True),
+                "status": st.column_config.TextColumn("Risk Tier", disabled=True),
             },
             key=f"dir_editor_{active_cls['id']}",
         )
