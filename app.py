@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from email.message import EmailMessage
 import base64
 import hashlib
@@ -24,15 +24,15 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "roll_no": "101",
         "name": "aadarsh patil",
         "email": "aadarshpatil7620@gmail.com",
-        "base_present": 0.0,
-        "base_total": 0,
+        "attendance_pct": 0.0,
+        "has_attendance": False,
     },
     {
         "roll_no": "102",
         "name": "Priya Patel",
         "email": "priya.parent@example.com",
-        "base_present": 0.0,
-        "base_total": 0,
+        "attendance_pct": 0.0,
+        "has_attendance": False,
     },
 ]
 
@@ -41,15 +41,15 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "roll_no": "201",
         "name": "Aarav Kulkarni",
         "email": "aarav.kulkarni201@example.com",
-        "base_present": 0.0,
-        "base_total": 0,
+        "attendance_pct": 0.0,
+        "has_attendance": False,
     },
     {
         "roll_no": "202",
         "name": "Meera Joshi",
         "email": "meera.joshi202@example.com",
-        "base_present": 0.0,
-        "base_total": 0,
+        "attendance_pct": 0.0,
+        "has_attendance": False,
     },
 ]
 
@@ -57,117 +57,95 @@ SLOTS_CONFIG = [
     {
         "id": "slot_1",
         "step": "01",
-        "tag": "ATTENDANCE REGISTER",
-        "title": "Daily Attendance Marking",
+        "tag": "SHORTFALL ANALYTICS",
+        "title": "Low Attendance List & Alerts",
         "summary": (
-            "Mark daily class attendance for the selected class using Present"
-            " and Absent buttons."
+            "View students in the selected class below the attendance limit and"
+            " send low-attendance alert emails."
         ),
         "points": [
-            "Pick any class date inside your Starting Date → Last Date window.",
             (
-                "Toggle each student in the active class with separate Present"
-                " and Absent buttons."
+                "Lists students strictly below the active class's minimum"
+                " attendance % limit."
             ),
             (
-                "Saving attendance for the Last Date automatically calculates"
-                " percentages and emails defaulters for this class."
+                "Shows uploaded attendance %, required limit %, and exact"
+                " shortfall %."
+            ),
+            (
+                "Download the low-attendance list as CSV or send alert emails"
+                " with one click."
             ),
         ],
     },
     {
         "id": "slot_2",
         "step": "02",
-        "tag": "SHORTFALL ANALYTICS",
-        "title": "Defaulter List & Compliance Report",
+        "tag": "ROSTER & IMPORTS",
+        "title": "Student Info & Percentage Uploaders",
         "summary": (
-            "Review students in the selected class falling below that class's"
-            " attendance limit."
+            "Add students or upload separate Student Info and Student"
+            " Percentage Info files for the selected class."
         ),
         "points": [
             (
-                "Filters students strictly below the active class's minimum"
-                " attendance % limit."
+                "Add individual students (Roll No, Name, Email ID) to the"
+                " active class."
             ),
             (
-                "Displays present count, absent count, total classes, and exact"
-                " shortfall %."
+                "Use Student Info Uploader (.csv / .xlsx) to import or merge"
+                " student details."
             ),
             (
-                "Export the class defaulter report as CSV or dispatch alert"
-                " emails with one click."
+                "Use Student Percentage Info Uploader (.csv / .xlsx) to apply"
+                " percentages and send alerts."
             ),
         ],
     },
     {
         "id": "slot_3",
         "step": "03",
-        "tag": "ROSTER & IMPORTS",
-        "title": "Student Directory & Separate Uploaders",
+        "tag": "AUTOMATION & LOGS",
+        "title": "Auto-Email Rules & Dispatch History",
         "summary": (
-            "Add students to the selected class or upload separate Student Info"
-            " and Student Percentage Info files."
+            "Configure automatic low-attendance emails on percentage upload,"
+            " edit templates, and check logs."
         ),
         "points": [
             (
-                "Register individual students into the active class with email"
-                " IDs and optional baseline attendance."
+                "Toggle automatic low-attendance emails when percentage sheets"
+                " are uploaded."
             ),
             (
-                "Use the Student Info Uploader (.csv / .xlsx) for name,"
-                " email, and roll number in this class."
+                "Customize subject and message templates with placeholders like"
+                " {name}, {class_name}, {attendance}, and {threshold}."
             ),
             (
-                "Use the Student Percentage Info Uploader (.csv / .xlsx) to"
-                " apply attendance % and auto-send defaulter emails."
+                "Audit sent emails with timestamps, class names, triggers, and"
+                " delivery counts."
             ),
         ],
     },
     {
         "id": "slot_4",
         "step": "04",
-        "tag": "AUTOMATION & LOGS",
-        "title": "Auto-Email Rules & Dispatch History",
+        "tag": "SEPARATE & CLASS MAILS",
+        "title": "Separate Class & All-Class Notice Mailer",
         "summary": (
-            "Control automated Gmail triggers, customize templates, and audit"
-            " sent emails."
+            "Send separate emails to one selected class or mail all classes at"
+            " once with an editable message."
         ),
         "points": [
             (
-                "Enable or pause automatic emails on Last Date save and"
-                " percentage upload."
+                "Choose a single class for separate class notices or select all"
+                " classes at once."
             ),
             (
-                "Edit email subject and body templates using dynamic"
-                " placeholders."
+                "Edit the notice subject and body freely before every send."
             ),
             (
-                "View full email dispatch logs with timestamps, class names,"
-                " triggers, and delivery counts."
-            ),
-        ],
-    },
-    {
-        "id": "slot_5",
-        "step": "05",
-        "tag": "CLASS ANNOUNCEMENTS",
-        "title": "Editable Class Notice Mailer",
-        "summary": (
-            "Write or edit a custom notice and email it to one selected class"
-            " or all classes at once."
-        ),
-        "points": [
-            (
-                "Send to a single selected class or use Select All Classes to"
-                " mail every class at once."
-            ),
-            (
-                "Edit the notice subject and message freely before sending each"
-                " time."
-            ),
-            (
-                "Supports placeholders like {name}, {class_name}, {roll_no},"
-                " and {date}, and records dispatches in history."
+                "Supports {name}, {class_name}, {roll_no}, and {date}"
+                " placeholders and logs every dispatch."
             ),
         ],
     },
@@ -347,20 +325,50 @@ def verify_password(plain_password: str, auth_record: dict | None) -> bool:
   return secrets.compare_digest(computed, expected)
 
 
+def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
+  roll = str(student.get("roll_no", fallback_roll)).strip() or fallback_roll
+  name = str(student.get("name", "Student")).strip()
+  email = str(student.get("email", "")).strip()
+
+  if "has_attendance" in student:
+    has_pct = bool(student.get("has_attendance"))
+    raw_pct = float(student.get("attendance_pct", 0.0) or 0.0)
+  else:
+    # Backward compatibility if an older workspace record had base_present / base_total
+    b_tot = int(student.get("base_total", 0) or 0)
+    b_pres = float(student.get("base_present", 0.0) or 0.0)
+    has_pct = b_tot > 0
+    raw_pct = round((b_pres / b_tot) * 100, 1) if b_tot > 0 else 0.0
+
+  return {
+      "roll_no": roll,
+      "name": name,
+      "email": email,
+      "attendance_pct": round(max(0.0, min(100.0, raw_pct)), 1) if has_pct else 0.0,
+      "has_attendance": has_pct,
+  }
+
+
 def make_default_class(
     class_id: str,
     class_name: str,
     threshold: int = 75,
     students: list[dict] | None = None,
 ) -> dict:
-  roster = [dict(s) for s in students] if students is not None else []
+  roster = (
+      [
+          sanitize_student_record(s, str(i + 101))
+          for i, s in enumerate(students)
+          if isinstance(s, dict)
+      ]
+      if students is not None
+      else []
+  )
   return {
       "id": class_id,
       "name": class_name,
       "threshold": int(threshold),
       "students": roster,
-      "attendance_logs": {},
-      "auto_sent_cycles": [],
   }
 
 
@@ -381,13 +389,7 @@ def make_default_classes() -> dict[str, dict]:
   }
 
 
-def normalize_classes(
-    raw_classes,
-    fallback_students=None,
-    fallback_logs=None,
-    fallback_threshold=75,
-    fallback_cycles=None,
-) -> tuple[dict[str, dict], str]:
+def normalize_classes(raw_classes) -> tuple[dict[str, dict], str]:
   classes_map: dict[str, dict] = {}
   if isinstance(raw_classes, dict) and raw_classes:
     for cid, cdata in raw_classes.items():
@@ -397,51 +399,19 @@ def normalize_classes(
       cname = str(cdata.get("name", clean_cid)).strip() or clean_cid
       cthresh = int(cdata.get("threshold", 75) or 75)
       cstuds = [
-          dict(s) for s in (cdata.get("students") or []) if isinstance(s, dict)
+          sanitize_student_record(s, str(i + 101))
+          for i, s in enumerate(cdata.get("students") or [])
+          if isinstance(s, dict)
       ]
-      clogs = (
-          dict(cdata.get("attendance_logs"))
-          if isinstance(cdata.get("attendance_logs"), dict)
-          else {}
-      )
-      ccycles = (
-          list(cdata.get("auto_sent_cycles"))
-          if isinstance(cdata.get("auto_sent_cycles"), list)
-          else []
-      )
       classes_map[clean_cid] = {
           "id": clean_cid,
           "name": cname,
           "threshold": cthresh,
           "students": cstuds,
-          "attendance_logs": clogs,
-          "auto_sent_cycles": ccycles,
       }
 
   if not classes_map:
-    if isinstance(fallback_students, list) and fallback_students:
-      classes_map = {
-          "class_1": {
-              "id": "class_1",
-              "name": "Class A - General",
-              "threshold": int(fallback_threshold or 75),
-              "students": [
-                  dict(s) for s in fallback_students if isinstance(s, dict)
-              ],
-              "attendance_logs": (
-                  dict(fallback_logs)
-                  if isinstance(fallback_logs, dict)
-                  else {}
-              ),
-              "auto_sent_cycles": (
-                  list(fallback_cycles)
-                  if isinstance(fallback_cycles, list)
-                  else []
-              ),
-          }
-      }
-    else:
-      classes_map = make_default_classes()
+    classes_map = make_default_classes()
 
   first_id = next(iter(classes_map.keys()))
   return classes_map, first_id
@@ -487,13 +457,6 @@ def build_workspace_payload(email_key: str) -> dict:
       "active_class_id": st.session_state.get(
           "active_class_id", active_cls["id"]
       ),
-      "start_date": str(st.session_state.get("start_date", date.today())),
-      "end_date": str(
-          st.session_state.get("end_date", date.today() + timedelta(days=7))
-      ),
-      "auto_send_enabled": bool(
-          st.session_state.get("auto_send_enabled", True)
-      ),
       "auto_send_on_upload": bool(
           st.session_state.get("auto_send_on_upload", True)
       ),
@@ -508,10 +471,9 @@ def build_workspace_payload(email_key: str) -> dict:
               "body_template",
               (
                   "Dear Parent,\n\n"
-                  "This is to inform you that {name} ({class_name}) has"
-                  " {attendance}% attendance for the period {start_date} to"
-                  " {end_date}, which is below the required {threshold}%"
-                  " attendance criteria.\n"
+                  "This is to inform you that {name} ({class_name}) currently"
+                  " has {attendance}% attendance, which is below the"
+                  " required {threshold}% attendance limit.\n"
                   "Please ensure regular attendance.\n\n"
                   "Regards,\nClass Teacher"
               ),
@@ -541,7 +503,8 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   )
   st.session_state.teacher_accounts[clean_email] = {
       "password": pw_obj,
-      "encrypted_app_password": saved_enc_pw or prev_acct.get("encrypted_app_password", ""),
+      "encrypted_app_password": saved_enc_pw
+      or prev_acct.get("encrypted_app_password", ""),
   }
   st.session_state.teacher_app_password = decrypted_pw
 
@@ -552,15 +515,6 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
       saved_active if saved_active in classes_map else first_id
   )
 
-  st.session_state.draft_attendance = {}
-  st.session_state.applied_search_filter = ""
-  st.session_state.start_date = parse_iso_date(
-      data.get("start_date"), date.today()
-  )
-  st.session_state.end_date = parse_iso_date(
-      data.get("end_date"), date.today() + timedelta(days=7)
-  )
-  st.session_state.auto_send_enabled = bool(data.get("auto_send_enabled", True))
   st.session_state.auto_send_on_upload = bool(
       data.get("auto_send_on_upload", True)
   )
@@ -575,10 +529,9 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
           "body_template",
           (
               "Dear Parent,\n\n"
-              "This is to inform you that {name} ({class_name}) has"
-              " {attendance}% attendance for the period {start_date} to"
-              " {end_date}, which is below the required {threshold}%"
-              " attendance criteria.\n"
+              "This is to inform you that {name} ({class_name}) currently"
+              " has {attendance}% attendance, which is below the"
+              " required {threshold}% attendance limit.\n"
               "Please ensure regular attendance.\n\n"
               "Regards,\nClass Teacher"
           ),
@@ -652,47 +605,20 @@ def load_teacher_workspace(email_key: str) -> dict:
   return workspaces.get(clean_email, {}) if isinstance(workspaces, dict) else {}
 
 
-def parse_iso_date(val, fallback: date | None) -> date | None:
-  if isinstance(val, datetime):
-    return val.date()
-  if isinstance(val, date):
-    return val
-  try:
-    return date.fromisoformat(str(val).strip())
-  except Exception:
-    return fallback
-
-
-def refresh_active_class_inside_info() -> None:
-  """Keeps class name, class limit, and student info intact; resets only inside-class attendance/percentage data."""
+def clear_active_class_percentages() -> None:
+  """Keeps class name, class limit, and student contact info intact; clears uploaded percentages."""
   active_cls = get_active_class()
   preserved_name = str(active_cls.get("name", "Class")).strip()
-  preserved_threshold = int(active_cls.get("threshold", 75))
-
-  cleaned_students = []
   for idx, s in enumerate(active_cls.get("students", [])):
-    if not isinstance(s, dict):
-      continue
-    cleaned_students.append({
-        "roll_no": str(s.get("roll_no", idx + 101)).strip(),
-        "name": str(s.get("name", "Student")).strip(),
-        "email": str(s.get("email", "")).strip(),
-        "base_present": 0.0,
-        "base_total": 0,
-    })
-
-  active_cls["name"] = preserved_name
-  active_cls["threshold"] = preserved_threshold
-  active_cls["students"] = cleaned_students
-  active_cls["attendance_logs"] = {}
-  active_cls["auto_sent_cycles"] = []
-  st.session_state.draft_attendance = {}
+    if isinstance(s, dict):
+      s["roll_no"] = str(s.get("roll_no", idx + 101)).strip()
+      s["attendance_pct"] = 0.0
+      s["has_attendance"] = False
   save_persistent_data()
-
   st.session_state.last_banner_msg = (
-      f"Refreshed inside info for [{preserved_name}] at"
-      f" {datetime.now().strftime('%I:%M:%S %p')} — class name & student info"
-      " kept; calculated attendance/percentages reset to 0.0%."
+      f"Cleared uploaded percentages for [{preserved_name}] at"
+      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and class"
+      " settings kept."
   )
 
 
@@ -712,8 +638,6 @@ def send_email_alert(
     sender_email: str,
     app_password: str,
     threshold: int,
-    start_dt: str,
-    end_dt: str,
     class_name: str,
 ) -> None:
   att_str = f"{attendance:.1f}"
@@ -722,8 +646,6 @@ def send_email_alert(
       "name": str(student_name),
       "attendance": att_str,
       "threshold": str(threshold),
-      "start_date": str(start_dt),
-      "end_date": str(end_dt),
       "date": today_str,
       "class_name": str(class_name),
   }
@@ -763,8 +685,6 @@ def init_state() -> None:
     st.session_state.auth_tab = "Sign In"
   if "current_view" not in st.session_state:
     st.session_state.current_view = "hub"
-  if "applied_search_filter" not in st.session_state:
-    st.session_state.applied_search_filter = ""
   if "teacher_accounts" not in st.session_state:
     st.session_state.teacher_accounts = {}
   if "teacher_email" not in st.session_state:
@@ -777,14 +697,6 @@ def init_state() -> None:
     st.session_state.classes = make_default_classes()
   if "active_class_id" not in st.session_state:
     st.session_state.active_class_id = "class_1"
-  if "draft_attendance" not in st.session_state:
-    st.session_state.draft_attendance = {}
-  if "start_date" not in st.session_state:
-    st.session_state.start_date = date.today()
-  if "end_date" not in st.session_state:
-    st.session_state.end_date = date.today() + timedelta(days=7)
-  if "auto_send_enabled" not in st.session_state:
-    st.session_state.auto_send_enabled = True
   if "auto_send_on_upload" not in st.session_state:
     st.session_state.auto_send_on_upload = True
   if "subject_template" not in st.session_state:
@@ -794,10 +706,9 @@ def init_state() -> None:
   if "body_template" not in st.session_state:
     st.session_state.body_template = (
         "Dear Parent,\n\n"
-        "This is to inform you that {name} ({class_name}) has"
-        " {attendance}% attendance for the period {start_date} to"
-        " {end_date}, which is below the required {threshold}%"
-        " attendance criteria.\n"
+        "This is to inform you that {name} ({class_name}) currently"
+        " has {attendance}% attendance, which is below the"
+        " required {threshold}% attendance limit.\n"
         "Please ensure regular attendance.\n\n"
         "Regards,\nClass Teacher"
     )
@@ -832,8 +743,6 @@ def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
   else:
     st.session_state.classes = make_default_classes()
     st.session_state.active_class_id = "class_1"
-    st.session_state.draft_attendance = {}
-    st.session_state.applied_search_filter = ""
     st.session_state.dispatch_history = []
   st.session_state.loaded_email_key = clean_email
   return rec if isinstance(rec, dict) else {}
@@ -843,27 +752,10 @@ def logout_teacher_session() -> None:
   st.session_state.logged_in = False
   st.session_state.auth_tab = "Sign In"
   st.session_state.loaded_email_key = ""
-  st.session_state.draft_attendance = {}
-  st.session_state.applied_search_filter = ""
 
 
-def compute_period_attendance(
-    students: list, logs: dict, start_dt: date, end_dt: date, threshold: int
-) -> pd.DataFrame:
-  if end_dt < start_dt:
-    end_dt = start_dt
-
-  logs_in_range = {}
-  for d_str, day_map in logs.items():
-    if not isinstance(day_map, dict):
-      continue
-    d_obj = parse_iso_date(d_str, None)
-    if d_obj is not None and start_dt <= d_obj <= end_dt:
-      logs_in_range[d_str] = day_map
-
-  sessions_in_range = len(logs_in_range)
+def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
   cutoff = int(threshold)
-
   rows = []
   for idx, s in enumerate(students):
     if not isinstance(s, dict):
@@ -871,42 +763,23 @@ def compute_period_attendance(
     roll = str(s.get("roll_no", idx + 101)).strip()
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
-
-    base_present = float(s.get("base_present", 0.0) or 0.0)
-    base_total = int(s.get("base_total", 0) or 0)
-
-    present_count = 0
-    absent_count = 0
-
-    for _, day_map in logs_in_range.items():
-      status = day_map.get(roll)
-      if status == "Present":
-        present_count += 1
-      elif status == "Absent":
-        absent_count += 1
-
-    total_attended = base_present + present_count
-    total_classes = base_total + sessions_in_range
-
-    pct = (
-        round((total_attended / total_classes) * 100, 1)
-        if total_classes > 0
-        else 0.0
-    )
-    shortfall = round(max(0.0, float(cutoff) - pct), 1)
-    is_defaulter = (total_classes > 0) and (pct < cutoff)
+    has_pct = bool(s.get("has_attendance", False))
+    pct = round(float(s.get("attendance_pct", 0.0) or 0.0), 1) if has_pct else 0.0
+    shortfall = round(max(0.0, float(cutoff) - pct), 1) if has_pct else 0.0
+    is_defaulter = has_pct and (pct < cutoff)
 
     rows.append({
         "roll_no": roll,
         "name": name,
         "email": email,
-        "prev_classes": base_total,
-        "present": present_count,
-        "absent": absent_count,
-        "total_classes": total_classes,
         "attendance": pct,
         "shortfall": shortfall,
-        "status": "Defaulter" if is_defaulter else "Regular",
+        "has_attendance": has_pct,
+        "status": (
+            "Defaulter"
+            if is_defaulter
+            else ("Regular" if has_pct else "Pending Upload")
+        ),
     })
 
   return pd.DataFrame(rows)
@@ -920,8 +793,7 @@ def dispatch_defaulter_emails(
   sent_names = []
   threshold = int(class_obj.get("threshold", 75))
   class_name = str(class_obj.get("name", "Class"))
-  start_str = str(st.session_state.start_date)
-  end_str = str(st.session_state.end_date)
+  today_str = str(date.today())
 
   for _, student in defaulters_df.iterrows():
     s_name = str(student.get("name", "Student"))
@@ -942,8 +814,6 @@ def dispatch_defaulter_emails(
           st.session_state.teacher_email,
           st.session_state.teacher_app_password,
           threshold=threshold,
-          start_dt=start_str,
-          end_dt=end_str,
           class_name=class_name,
       )
       sent_ok += 1
@@ -956,14 +826,12 @@ def dispatch_defaulter_emails(
       {
           "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
           "class_name": class_name,
-          "period": f"{start_str} to {end_str}",
+          "date": today_str,
           "trigger": str(trigger_label),
           "cutoff": f"{threshold}%",
           "sent": int(sent_ok),
           "failed": int(sent_fail),
-          "defaulters_notified": (
-              ", ".join(sent_names) if sent_names else "None"
-          ),
+          "recipients": ", ".join(sent_names) if sent_names else "None",
       },
   )
   save_persistent_data()
@@ -1063,12 +931,12 @@ def send_class_notice_emails(
             {
                 "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "class_name": class_name,
-                "period": f"Notice on {today_str}",
+                "date": today_str,
                 "trigger": f"Class Notice: {str(notice_subject).strip()[:40]}",
                 "cutoff": f"{class_obj.get('threshold', 75)}%",
                 "sent": int(class_ok),
                 "failed": int(class_fail),
-                "defaulters_notified": f"Class Notice to {class_name}",
+                "recipients": f"Class Notice to {class_name}",
             },
         )
   except Exception as smtp_exc:
@@ -1081,42 +949,6 @@ def send_class_notice_emails(
 
   save_persistent_data()
   return sent_ok, sent_fail, errors
-
-
-def maybe_auto_send_on_last_date_saved(
-    saved_mark_date: date, summary_df: pd.DataFrame, class_obj: dict
-) -> None:
-  if not st.session_state.get("logged_in"):
-    return
-  if not st.session_state.get("auto_send_enabled", True):
-    return
-  if summary_df.empty or int(summary_df["total_classes"].max()) == 0:
-    return
-
-  start_dt = parse_iso_date(st.session_state.start_date, date.today())
-  end_dt = parse_iso_date(st.session_state.end_date, date.today())
-
-  if saved_mark_date != end_dt:
-    return
-
-  cycle_key = f"{start_dt.isoformat()}_to_{end_dt.isoformat()}"
-  sent_cycles = class_obj.setdefault("auto_sent_cycles", [])
-  if cycle_key in sent_cycles:
-    return
-
-  defaulters_df = summary_df[summary_df["status"] == "Defaulter"]
-  sent_ok, sent_fail = dispatch_defaulter_emails(
-      defaulters_df,
-      trigger_label=f"Auto on Last Date Save ({end_dt})",
-      class_obj=class_obj,
-  )
-  sent_cycles.append(cycle_key)
-  st.session_state.last_banner_msg = (
-      f"[{class_obj['name']}] Last Date ({end_dt}) Attendance Saved:"
-      f" Automatically calculated & sent {sent_ok} defaulter email(s)"
-      f" ({sent_fail} failed)."
-  )
-  save_persistent_data()
 
 
 def render_app_password_manager(key_prefix: str) -> None:
@@ -1196,7 +1028,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
   current_id = active_cls["id"]
 
   with st.container(border=True):
-    st.markdown("#### 🏫 Active Class Setup (Separate Roster, Limit & Logs)")
+    st.markdown("#### 🏫 Active Class Setup (Separate Roster & Alert Limit)")
     c1, c2, c3, c4 = st.columns(
         [1.25, 1.45, 0.85, 1.15], vertical_alignment="bottom"
     )
@@ -1215,8 +1047,6 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
       )
       if selected_id != current_id:
         st.session_state.active_class_id = selected_id
-        st.session_state.draft_attendance = {}
-        st.session_state.applied_search_filter = ""
         save_persistent_data()
         st.rerun()
 
@@ -1264,8 +1094,6 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
               new_id, clean_n, threshold=int(new_cls_limit), students=[]
           )
           st.session_state.active_class_id = new_id
-          st.session_state.draft_attendance = {}
-          st.session_state.applied_search_filter = ""
           save_persistent_data()
           st.rerun()
 
@@ -1278,13 +1106,11 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
           ):
             del classes_map[current_id]
             st.session_state.active_class_id = next(iter(classes_map.keys()))
-            st.session_state.draft_attendance = {}
-            st.session_state.applied_search_filter = ""
             save_persistent_data()
             st.rerun()
 
     st.write("")
-    sc1, sc2 = st.columns([1.35, 3.35], vertical_alignment="center")
+    sc1, sc2, sc3 = st.columns([1.3, 1.15, 2.25], vertical_alignment="center")
     with sc1:
       if st.button(
           "💾 Save Class Details",
@@ -1304,9 +1130,17 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
         )
         st.rerun()
     with sc2:
+      if st.button(
+          "🔄 Clear %",
+          key=f"{key_prefix}_clear_pct_btn_{current_id}",
+          use_container_width=True,
+      ):
+        clear_active_class_percentages()
+        st.rerun()
+    with sc3:
       st.caption(
-          "Edit Class Name or Class Limit % and click **Save Class Details** to"
-          " apply."
+          "Save class name/limit or clear uploaded percentages while keeping"
+          " student info."
       )
 
 
@@ -1314,7 +1148,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 # PAGE CONFIG & PROFESSIONAL STUDIO STYLING
 # ==========================================
 st.set_page_config(
-    page_title="AttendFlow • Multi-Class Teacher Studio",
+    page_title="AttendFlow • Class Teacher Mail & Alert Studio",
     page_icon="🌿",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1570,25 +1404,26 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">🌿 AttendFlow • Teacher Portal</div>
-            <h1 class="login-hero-title">Independent Class &amp; Attendance Studio</h1>
+            <div class="login-pill">🌿 AttendFlow • Class Teacher Workload Studio</div>
+            <h1 class="login-hero-title">Low Attendance Alerts &amp; Separate Class Mails</h1>
             <p class="login-hero-sub">
-                Save your 16-character Gmail App Password on first setup, sign in
-                quickly next time using only your Gmail and portal password, and
-                update your App Password anytime inside the workspace.
+                Built to reduce class teacher workload: upload student and
+                percentage sheets, send low-attendance notifications
+                automatically or on demand, and send separate class mails
+                without daily roll-call entry.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
                     <strong>🔑 Save Once, Sign In Fast</strong>
-                    Enter your 16-character Gmail App Password on first-time setup; returning sign-ins only require your Gmail and portal password.
+                    Save your 16-character Gmail App Password on first setup; sign in next time using only your Gmail and portal password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>🔄 Change App Password Inside Web</strong>
-                    Rotate or update your 16-character Gmail App Password anytime from inside your dashboard without recreating your account.
+                    <strong>📧 Low Attendance Alerts &amp; Separate Mails</strong>
+                    Notify below-limit students from uploaded percentages and send separate or all-class notices in one click.
                 </div>
                 <div class="login-feature-item">
-                    <strong>🏫 Multi-Class Automation</strong>
-                    Manage separate classes, attendance limits, CSV/Excel imports, defaulter alerts, and class notices.
+                    <strong>🔄 Update App Password Anytime</strong>
+                    Change or verify your 16-character Gmail App Password anytime from inside the workspace.
                 </div>
             </div>
             <div style="margin-top: 1.35rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -1624,9 +1459,6 @@ if not st.session_state.logged_in:
       st.session_state.auth_tab = mode_choice
       st.divider()
 
-      # --------------------------------------
-      # TAB 1: RETURNING LOGIN (GMAIL + PORTAL PASSWORD ONLY)
-      # --------------------------------------
       if mode_choice == "Sign In":
         si_email = st.text_input(
             "Teacher Gmail Address",
@@ -1694,9 +1526,6 @@ if not st.session_state.logged_in:
               save_persistent_data(clean_si_email)
               st.rerun()
 
-      # --------------------------------------
-      # TAB 2: FIRST-TIME SETUP (SAVES 16-CHAR GMAIL APP PASSWORD)
-      # --------------------------------------
       elif mode_choice == "First-Time Setup":
         ca_email = st.text_input(
             "Teacher Gmail Address",
@@ -1770,8 +1599,6 @@ if not st.session_state.logged_in:
               st.session_state.teacher_app_password = cleaned_ca_app
               st.session_state.classes = make_default_classes()
               st.session_state.active_class_id = "class_1"
-              st.session_state.draft_attendance = {}
-              st.session_state.applied_search_filter = ""
               st.session_state.dispatch_history = []
               st.session_state.loaded_email_key = clean_ca_email
               saved_ok = save_persistent_data(clean_ca_email)
@@ -1785,9 +1612,6 @@ if not st.session_state.logged_in:
                 st.session_state.current_view = "hub"
                 st.rerun()
 
-      # --------------------------------------
-      # TAB 3: PASSWORD RESET (PORTAL PASSWORD + OPTIONAL NEW 16-CHAR APP PW)
-      # --------------------------------------
       else:
         rp_email = st.text_input(
             "Account Gmail Address",
@@ -1889,11 +1713,8 @@ ensure_email_loaded(st.session_state.teacher_email)
 active_cls = get_active_class()
 class_threshold = int(active_cls.get("threshold", 75))
 
-summary_df = compute_period_attendance(
+summary_df = compute_student_summary(
     active_cls.get("students", []),
-    active_cls.get("attendance_logs", {}),
-    st.session_state.start_date,
-    st.session_state.end_date,
     threshold=class_threshold,
 )
 defaulters_df = (
@@ -1903,7 +1724,7 @@ defaulters_df = (
 )
 
 # ==========================================
-# PAGE 2: SLOTS HUB (ONE-BELOW-ONE VERTICAL STRUCTURE)
+# PAGE 2: SLOTS HUB
 # ==========================================
 if st.session_state.current_view == "hub":
   st.markdown(
@@ -1911,11 +1732,11 @@ if st.session_state.current_view == "hub":
       <div class="studio-banner">
           <div class="studio-banner-row">
               <div>
-                  <div class="studio-brand">AttendFlow • Step 2 of 3 • {active_cls['name']}</div>
+                  <div class="studio-brand">AttendFlow • Class Teacher Mail &amp; Alert Hub • {active_cls['name']}</div>
                   <h1 class="studio-title">Class Management Slots</h1>
                   <p class="studio-sub">Signed in as <strong>{st.session_state.teacher_email}</strong> • Active Class: <strong>{active_cls['name']}</strong> ({len(st.session_state.classes)} total classes)</p>
               </div>
-              <span class="studio-badge">Class Limit: &lt; {class_threshold}%</span>
+              <span class="studio-badge">Alert Limit: &lt; {class_threshold}%</span>
           </div>
       </div>
       """,
@@ -1929,41 +1750,22 @@ if st.session_state.current_view == "hub":
   render_class_bar(active_cls, key_prefix="hub")
 
   with st.container(border=True):
-    tc1, tc2, tc3, tc4 = st.columns(
-        [1.35, 1.35, 0.95, 0.95], vertical_alignment="bottom"
-    )
+    tc1, tc2, tc3 = st.columns([2.4, 0.95, 0.95], vertical_alignment="center")
     with tc1:
-      picked_start = st.date_input(
-          "📅 Starting Date",
-          value=parse_iso_date(st.session_state.start_date, date.today()),
-          key="hub_start_date_input",
+      st.caption(
+          "Upload attendance percentages in **Slot 02**, review and email"
+          " low-attendance students in **Slot 01**, or send separate class"
+          " notices in **Slot 04**."
       )
-      if picked_start != st.session_state.start_date:
-        st.session_state.start_date = picked_start
-        if st.session_state.end_date < picked_start:
-          st.session_state.end_date = picked_start
-        save_persistent_data()
-        st.rerun()
     with tc2:
-      picked_end = st.date_input(
-          "🏁 Last Date",
-          value=parse_iso_date(st.session_state.end_date, date.today()),
-          min_value=st.session_state.start_date,
-          key="hub_end_date_input",
-      )
-      if picked_end != st.session_state.end_date:
-        st.session_state.end_date = picked_end
-        save_persistent_data()
-        st.rerun()
-    with tc3:
       if st.button(
-          "🔄 Refresh",
-          key="hub_refresh_btn",
+          "🔄 Clear %",
+          key="hub_clear_pct_btn",
           use_container_width=True,
       ):
-        refresh_active_class_inside_info()
+        clear_active_class_percentages()
         st.rerun()
-    with tc4:
+    with tc3:
       if st.button(
           "🚪 Logout",
           key="hub_logout_btn",
@@ -1977,25 +1779,19 @@ if st.session_state.current_view == "hub":
 
   st.write("")
   m1, m2, m3, m4 = st.columns(4)
-  m1.metric(
-      "Active Class",
-      active_cls["name"],
-  )
+  m1.metric("Active Class", active_cls["name"])
   m2.metric("Class Students", len(summary_df))
-  m3.metric(
-      f"Defaulters (< {class_threshold}%)",
-      len(defaulters_df),
-  )
+  m3.metric(f"Low Attendance (< {class_threshold}%)", len(defaulters_df))
   m4.metric(
-      "Classes Recorded",
-      int(summary_df["total_classes"].max()) if not summary_df.empty else 0,
+      "Uploaded % Count",
+      int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0,
   )
 
   st.divider()
-  st.subheader(f"Workspace Slots for {active_cls['name']} (One-Below-One)")
+  st.subheader(f"Workspace Slots for {active_cls['name']}")
   st.caption(
-      "Click Open Slot on any card below to open its dedicated sub-page for"
-      f" {active_cls['name']}."
+      "Open any slot below to manage low-attendance alerts, uploads,"
+      " automation, or separate class mails."
   )
 
   for slot in SLOTS_CONFIG:
@@ -2053,9 +1849,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-nav_cols = st.columns(
-    [1.15, 0.78, 0.78, 0.78, 0.78, 0.78, 0.85, 0.78], gap="small"
-)
+nav_cols = st.columns([1.25, 0.85, 0.85, 0.85, 0.85, 0.95, 0.85], gap="small")
 with nav_cols[0]:
   if st.button(
       "⬅️ All Slots",
@@ -2077,16 +1871,16 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
       st.session_state.current_view = slot_item["id"]
       st.rerun()
 
-with nav_cols[6]:
+with nav_cols[5]:
   if st.button(
-      "🔄 Refresh",
-      key="sp_refresh_btn",
+      "🔄 Clear %",
+      key="sp_clear_pct_btn",
       use_container_width=True,
   ):
-    refresh_active_class_inside_info()
+    clear_active_class_percentages()
     st.rerun()
 
-with nav_cols[7]:
+with nav_cols[6]:
   if st.button(
       "🚪 Logout",
       key="sp_logout_btn",
@@ -2109,237 +1903,31 @@ if st.session_state.last_banner_msg:
 st.write("")
 
 class_students = active_cls.get("students", [])
-class_logs = active_cls.get("attendance_logs", {})
 
 # ------------------------------------------
-# SUB-PAGE 1: DAILY ATTENDANCE MARKING
+# SLOT 01: LOW ATTENDANCE LIST & ALERTS
 # ------------------------------------------
 if st.session_state.current_view == "slot_1":
   with st.container(border=True):
-    st.subheader(f"Daily Roll Call — {active_cls['name']}")
-    st.caption(
-        f"Period: {st.session_state.start_date} to"
-        f" {st.session_state.end_date} | Class Limit:"
-        f" {class_threshold}%"
-    )
-
-    if not class_students:
-      st.info(
-          f"No students in **{active_cls['name']}** yet. Open **Slot 03** to"
-          " add students or upload student info for this class."
-      )
-    else:
-      default_mark_date = min(
-          max(date.today(), st.session_state.start_date),
-          st.session_state.end_date,
-      )
-      m_c1, m_c2, m_c3 = st.columns(
-          [1.4, 1.0, 1.0], vertical_alignment="bottom"
-      )
-      with m_c1:
-        mark_date = st.date_input(
-            "Select Date to Mark",
-            value=default_mark_date,
-            key=f"mark_date_selector_{active_cls['id']}",
-        )
-      with m_c2:
-        mark_all_present = st.button(
-            "✅ All Present",
-            key=f"btn_all_present_{active_cls['id']}",
-            use_container_width=True,
-        )
-      with m_c3:
-        mark_all_absent = st.button(
-            "❌ All Absent",
-            key=f"btn_all_absent_{active_cls['id']}",
-            use_container_width=True,
-        )
-
-      sf_c1, sf_c2, sf_c3 = st.columns(
-          [2.2, 0.9, 0.9], vertical_alignment="bottom"
-      )
-      with sf_c1:
-        search_txt = st.text_input(
-            "🔍 Filter Student (Name or Roll No)",
-            value=st.session_state.applied_search_filter,
-            placeholder="Type name or roll no, then click Apply Filter...",
-            key=f"filter_student_draft_{active_cls['id']}",
-        )
-      with sf_c2:
-        if st.button(
-            "🔎 Apply Filter",
-            key=f"apply_filter_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          st.session_state.applied_search_filter = search_txt.strip()
-          st.rerun()
-      with sf_c3:
-        if st.button(
-            "✖ Clear Filter",
-            key=f"clear_filter_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          st.session_state.applied_search_filter = ""
-          st.rerun()
-
-      if not (
-          st.session_state.start_date <= mark_date <= st.session_state.end_date
-      ):
-        st.warning(
-            f"Note: {mark_date} is outside {st.session_state.start_date} to"
-            f" {st.session_state.end_date}."
-        )
-
-      draft_key = f"{active_cls['id']}_{mark_date}"
-      if draft_key not in st.session_state.draft_attendance:
-        saved_day = class_logs.get(str(mark_date), {})
-        st.session_state.draft_attendance[draft_key] = {
-            str(s.get("roll_no", i + 101)).strip(): (
-                saved_day.get(str(s.get("roll_no", i + 101)).strip(), "Present")
-                if saved_day.get(str(s.get("roll_no", i + 101)).strip())
-                in ("Present", "Absent")
-                else "Present"
-            )
-            for i, s in enumerate(class_students)
-        }
-
-      current_draft = st.session_state.draft_attendance[draft_key]
-
-      if mark_all_present:
-        for i, s in enumerate(class_students):
-          r_id = str(s.get("roll_no", i + 101)).strip()
-          current_draft[r_id] = "Present"
-        st.rerun()
-
-      if mark_all_absent:
-        for i, s in enumerate(class_students):
-          r_id = str(s.get("roll_no", i + 101)).strip()
-          current_draft[r_id] = "Absent"
-        st.rerun()
-
-      pct_lookup = (
-          dict(zip(summary_df["roll_no"], summary_df["attendance"]))
-          if not summary_df.empty
-          else {}
-      )
-
-      st.divider()
-      q_low = st.session_state.applied_search_filter.strip().lower()
-      for idx, student in enumerate(class_students):
-        roll = str(student.get("roll_no", idx + 101)).strip()
-        name = str(student.get("name", "Student")).strip()
-        email_str = str(student.get("email") or "No email").strip()
-        cur_pct = float(pct_lookup.get(roll, 0.0))
-
-        if (
-            q_low
-            and q_low not in roll.lower()
-            and q_low not in name.lower()
-        ):
-          continue
-
-        chosen_status = current_draft.get(roll, "Present")
-        if chosen_status not in ("Present", "Absent"):
-          chosen_status = "Present"
-          current_draft[roll] = "Present"
-
-        r1, r2, r3, r4, r5 = st.columns(
-            [0.85, 2.05, 1.5, 0.95, 0.95], vertical_alignment="center"
-        )
-        with r1:
-          st.write(f"**Roll {roll}**")
-        with r2:
-          st.write(f"**{name}** — `{cur_pct:.1f}%`")
-        with r3:
-          st.caption(email_str)
-        with r4:
-          if st.button(
-              "✅ Present",
-              key=f"btn_present_{draft_key}_{roll}_{idx}",
-              type="primary" if chosen_status == "Present" else "secondary",
-              use_container_width=True,
-          ):
-            current_draft[roll] = "Present"
-            st.rerun()
-        with r5:
-          if st.button(
-              "❌ Absent",
-              key=f"btn_absent_{draft_key}_{roll}_{idx}",
-              type="primary" if chosen_status == "Absent" else "secondary",
-              use_container_width=True,
-          ):
-            current_draft[roll] = "Absent"
-            st.rerun()
-
-      st.write("")
-      sv1, sv2 = st.columns([1.5, 2.5], vertical_alignment="center")
-      with sv1:
-        if st.button(
-            "💾 Save Daily Attendance",
-            type="primary",
-            key=f"save_att_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          class_logs[str(mark_date)] = dict(current_draft)
-          save_persistent_data()
-          updated_summary = compute_period_attendance(
-              active_cls.get("students", []),
-              active_cls.get("attendance_logs", {}),
-              st.session_state.start_date,
-              st.session_state.end_date,
-              threshold=class_threshold,
-          )
-          maybe_auto_send_on_last_date_saved(
-              mark_date, updated_summary, class_obj=active_cls
-          )
-          st.success(
-              f"Attendance saved for {active_cls['name']} on {mark_date}!"
-          )
-          st.rerun()
-      with sv2:
-        in_range_dates = sorted([
-            str(d)
-            for d in class_logs.keys()
-            if st.session_state.start_date
-            <= parse_iso_date(d, date.min)
-            <= st.session_state.end_date
-        ])
-        if in_range_dates:
-          st.caption(
-              f"Saved dates in range ({len(in_range_dates)}):"
-              f" {', '.join(in_range_dates)}"
-          )
-        else:
-          st.caption("No attendance dates saved in this range yet.")
-
-      st.divider()
-      st.subheader(f"Period Attendance Table — {active_cls['name']}")
-      st.dataframe(summary_df, use_container_width=True, hide_index=True)
-
-# ------------------------------------------
-# SUB-PAGE 2: DEFAULTER LIST
-# ------------------------------------------
-elif st.session_state.current_view == "slot_2":
-  with st.container(border=True):
-    st.subheader(
-        f"Defaulter List — {active_cls['name']} ({st.session_state.start_date}"
-        f" to {st.session_state.end_date})"
-    )
+    st.subheader(f"Low Attendance List — {active_cls['name']}")
     st.caption(
         f"Students in {active_cls['name']} below {class_threshold}%"
-        " attendance limit."
+        " attendance limit (based on uploaded attendance percentage)."
     )
 
-    if summary_df.empty or int(summary_df["total_classes"].max()) == 0:
+    uploaded_count = (
+        int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0
+    )
+    if summary_df.empty or uploaded_count == 0:
       st.info(
-          f"No classes recorded in **{active_cls['name']}** for this date"
-          " window yet. Mark attendance in Slot 01 or upload percentage info"
-          " in Slot 03."
+          f"No attendance percentages uploaded for **{active_cls['name']}**"
+          " yet. Upload a percentage file in **Slot 02** to identify"
+          " low-attendance students."
       )
     elif defaulters_df.empty:
       st.success(
-          f"Zero defaulters in {active_cls['name']}! All students meet or"
-          f" exceed {class_threshold}% attendance."
+          f"Zero low-attendance students in {active_cls['name']}! All"
+          f" students meet or exceed {class_threshold}% attendance."
       )
     else:
       st.dataframe(
@@ -2348,9 +1936,6 @@ elif st.session_state.current_view == "slot_2":
                   "roll_no",
                   "name",
                   "email",
-                  "present",
-                  "absent",
-                  "total_classes",
                   "attendance",
                   "shortfall",
               ]
@@ -2361,9 +1946,6 @@ elif st.session_state.current_view == "slot_2":
               "roll_no": "Roll No",
               "name": "Student Name",
               "email": "Email ID",
-              "present": "Present",
-              "absent": "Absent",
-              "total_classes": "Total Classes",
               "attendance": st.column_config.NumberColumn(
                   "Attendance %", format="%.1f%%"
               ),
@@ -2376,10 +1958,14 @@ elif st.session_state.current_view == "slot_2":
       d_col1, d_col2 = st.columns(2)
       with d_col1:
         st.download_button(
-            "⬇️ Download Defaulter List (CSV)",
-            data=defaulters_df.to_csv(index=False).encode("utf-8"),
+            "⬇️ Download Low Attendance List (CSV)",
+            data=defaulters_df[
+                ["roll_no", "name", "email", "attendance", "shortfall", "status"]
+            ]
+            .to_csv(index=False)
+            .encode("utf-8"),
             file_name=(
-                f"defaulters_{active_cls['id']}_{st.session_state.start_date}_to_{st.session_state.end_date}.csv"
+                f"low_attendance_{active_cls['id']}_{date.today()}.csv"
             ),
             mime="text/csv",
             key=f"download_defaulters_csv_btn_{active_cls['id']}",
@@ -2387,23 +1973,23 @@ elif st.session_state.current_view == "slot_2":
         )
       with d_col2:
         if st.button(
-            f"📧 Send Alert Emails to All {len(defaulters_df)} Defaulter(s) Now",
+            f"📧 Send Alert Emails to All {len(defaulters_df)} Low-Attendance Student(s)",
             type="primary",
-            key=f"send_defaulters_tab2_btn_{active_cls['id']}",
+            key=f"send_defaulters_slot1_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          with st.spinner("Sending emails to defaulters..."):
+          with st.spinner("Sending low-attendance alert emails..."):
             ok, fail = dispatch_defaulter_emails(
                 defaulters_df,
-                trigger_label="Manual Defaulter List Dispatch",
+                trigger_label="Manual Low Attendance Alert",
                 class_obj=active_cls,
             )
           st.success(f"Sent {ok} email(s), {fail} failed.")
 
 # ------------------------------------------
-# SUB-PAGE 3: STUDENT INFO & SEPARATE UPLOADERS
+# SLOT 02: STUDENT INFO & PERCENTAGE UPLOADERS
 # ------------------------------------------
-elif st.session_state.current_view == "slot_3":
+elif st.session_state.current_view == "slot_2":
   left_s, right_s = st.columns([1.15, 1.3], gap="large")
   with left_s:
     with st.container(border=True):
@@ -2416,37 +2002,18 @@ elif st.session_state.current_view == "slot_3":
         f_email = st.text_input(
             "Email ID *", placeholder="rohan.parent@example.com"
         )
-        f_att = st.number_input(
-            "Starting Attendance % (Optional)",
-            min_value=0.0,
-            max_value=100.0,
-            value=0.0,
-            step=0.5,
-        )
-        f_cls = st.number_input(
-            "Previous Classes Held (Optional)",
-            min_value=0,
-            max_value=500,
-            value=0,
-            step=1,
-        )
         if st.form_submit_button("➕ Add Student", type="primary"):
           if not f_name.strip() or not f_email.strip():
             st.warning("Student Name and Email ID are required.")
           else:
             new_roll = f_roll.strip() or str(len(class_students) + 101)
-            b_tot = (
-                int(f_cls) if int(f_cls) > 0 else (10 if f_att > 0 else 0)
-            )
-            b_pres = round((float(f_att) / 100.0) * b_tot, 2)
             active_cls.setdefault("students", []).append({
                 "roll_no": new_roll,
                 "name": f_name.strip(),
                 "email": f_email.strip(),
-                "base_present": b_pres,
-                "base_total": b_tot,
+                "attendance_pct": 0.0,
+                "has_attendance": False,
             })
-            st.session_state.draft_attendance = {}
             save_persistent_data()
             st.success(f"Added {f_name.strip()} to {active_cls['name']}.")
             st.rerun()
@@ -2523,8 +2090,12 @@ elif st.session_state.current_view == "slot_3":
                       "roll_no": roll_v,
                       "name": name_v,
                       "email": email_v,
-                      "base_present": float(prev.get("base_present", 0.0)),
-                      "base_total": int(prev.get("base_total", 0)),
+                      "attendance_pct": float(
+                          prev.get("attendance_pct", 0.0) or 0.0
+                      ),
+                      "has_attendance": bool(
+                          prev.get("has_attendance", False)
+                      ),
                   })
 
               if info_mode == "Merge / Update by Roll No":
@@ -2535,7 +2106,6 @@ elif st.session_state.current_view == "slot_3":
               else:
                 active_cls["students"] = parsed_students
 
-              st.session_state.draft_attendance = {}
               save_persistent_data()
               st.success(
                   f"Imported Student Info for {len(parsed_students)}"
@@ -2557,17 +2127,9 @@ elif st.session_state.current_view == "slot_3":
           type=["csv", "xlsx"],
           key=f"student_pct_uploader_{active_cls['id']}",
       )
-      pct_baseline_classes = st.number_input(
-          "Baseline Classes Count for Percentage Calculation",
-          min_value=1,
-          max_value=500,
-          value=20,
-          step=1,
-          key=f"pct_baseline_classes_input_{active_cls['id']}",
-      )
       send_on_pct_chk = st.checkbox(
-          "Automatically send emails to low-attendance students upon"
-          " percentage upload",
+          "Automatically send low-attendance alert emails upon percentage"
+          " upload",
           value=bool(st.session_state.auto_send_on_upload),
           key=f"send_on_pct_checkbox_{active_cls['id']}",
       )
@@ -2590,7 +2152,7 @@ elif st.session_state.current_view == "slot_3":
           )
 
         if st.button(
-            "📊 Apply Percentage Info & Send Emails",
+            "📊 Apply Percentage Info & Send Alerts",
             type="primary",
             key=f"import_pct_btn_{active_cls['id']}",
             use_container_width=True,
@@ -2620,13 +2182,14 @@ elif st.session_state.current_view == "slot_3":
 
               updated_count = 0
               added_count = 0
-              b_tot = int(pct_baseline_classes)
 
               for idx, r in df_pct.iterrows():
                 if pd.isna(r.get("attendance")):
                   continue
                 try:
-                  att_val = float(r["attendance"])
+                  att_val = round(
+                      max(0.0, min(100.0, float(r["attendance"]))), 1
+                  )
                 except (ValueError, TypeError):
                   continue
 
@@ -2653,11 +2216,9 @@ elif st.session_state.current_view == "slot_3":
                     or by_name.get(n_key.lower())
                 )
 
-                b_pres = round((att_val / 100.0) * b_tot, 2)
-
                 if target is not None:
-                  target["base_present"] = b_pres
-                  target["base_total"] = b_tot
+                  target["attendance_pct"] = att_val
+                  target["has_attendance"] = True
                   if n_key and not target.get("name"):
                     target["name"] = n_key
                   if e_key and not target.get("email"):
@@ -2669,8 +2230,8 @@ elif st.session_state.current_view == "slot_3":
                       "roll_no": new_r,
                       "name": n_key or f"Student {new_r}",
                       "email": e_key,
-                      "base_present": b_pres,
-                      "base_total": b_tot,
+                      "attendance_pct": att_val,
+                      "has_attendance": True,
                   }
                   cur_students.append(new_entry)
                   by_roll[new_r.lower()] = new_entry
@@ -2682,11 +2243,8 @@ elif st.session_state.current_view == "slot_3":
 
               save_persistent_data()
 
-              new_summary = compute_period_attendance(
+              new_summary = compute_student_summary(
                   active_cls.get("students", []),
-                  active_cls.get("attendance_logs", {}),
-                  st.session_state.start_date,
-                  st.session_state.end_date,
                   threshold=class_threshold,
               )
               new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
@@ -2696,7 +2254,7 @@ elif st.session_state.current_view == "slot_3":
                   and not new_defaulters.empty
               ):
                 with st.spinner(
-                    "Percentage info applied — sending emails to defaulters..."
+                    "Percentage info applied — sending low-attendance emails..."
                 ):
                   ok, fail = dispatch_defaulter_emails(
                       new_defaulters,
@@ -2706,8 +2264,7 @@ elif st.session_state.current_view == "slot_3":
                 st.session_state.last_banner_msg = (
                     f"[{active_cls['name']}] Percentage Info Applied"
                     f" ({updated_count} updated, {added_count} added):"
-                    f" Automatically sent {ok} defaulter email(s) ({fail}"
-                    " failed)."
+                    f" Sent {ok} low-attendance email(s) ({fail} failed)."
                 )
               else:
                 st.session_state.last_banner_msg = (
@@ -2722,6 +2279,10 @@ elif st.session_state.current_view == "slot_3":
   with right_s:
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
+      st.caption(
+          "Edit Roll No, Name, or Email ID as needed. Attendance % is read-only"
+          " and updated via the Percentage Info Uploader."
+      )
       if not summary_df.empty:
         edit_df = summary_df[
             ["roll_no", "name", "email", "attendance", "status"]
@@ -2743,7 +2304,7 @@ elif st.session_state.current_view == "slot_3":
             key=f"dir_editor_{active_cls['id']}",
         )
         if st.button(
-            "💾 Save Directory Changes",
+            "💾 Save Student Details",
             type="primary",
             key=f"save_dir_btn_{active_cls['id']}",
             use_container_width=True,
@@ -2767,34 +2328,27 @@ elif st.session_state.current_view == "slot_3":
                   "roll_no": rv,
                   "name": nv,
                   "email": ev,
-                  "base_present": float(old.get("base_present", 0.0)),
-                  "base_total": int(old.get("base_total", 0)),
+                  "attendance_pct": float(
+                      old.get("attendance_pct", 0.0) or 0.0
+                  ),
+                  "has_attendance": bool(old.get("has_attendance", False)),
               })
           active_cls["students"] = new_list
-          st.session_state.draft_attendance = {}
           save_persistent_data()
-          st.success(f"Directory saved for {active_cls['name']}!")
+          st.success(f"Student details saved for {active_cls['name']}!")
           st.rerun()
       else:
         st.info(f"No students added to {active_cls['name']} yet.")
 
 # ------------------------------------------
-# SUB-PAGE 4: AUTO-EMAIL & TEMPLATE SETTINGS
+# SLOT 03: AUTO-EMAIL & TEMPLATE SETTINGS
 # ------------------------------------------
-elif st.session_state.current_view == "slot_4":
+elif st.session_state.current_view == "slot_3":
   with st.container(border=True):
-    st.subheader("Automation Rules & Email Template")
-    auto_on = st.toggle(
-        "Auto-send emails when Last Date attendance is saved",
-        value=bool(st.session_state.auto_send_enabled),
-        key="auto_email_toggle",
-    )
-    if auto_on != st.session_state.auto_send_enabled:
-      st.session_state.auto_send_enabled = auto_on
-      save_persistent_data()
-
+    st.subheader("Automation Rules & Low-Attendance Email Template")
     auto_up = st.toggle(
-        "Auto-send emails when Student Percentage Info is uploaded",
+        "Automatically send low-attendance alert emails when percentage sheet"
+        " is uploaded",
         value=bool(st.session_state.auto_send_on_upload),
         key="auto_upload_toggle",
     )
@@ -2803,13 +2357,13 @@ elif st.session_state.current_view == "slot_4":
       save_persistent_data()
 
     subj_in = st.text_input(
-        "Email Subject",
+        "Low-Attendance Email Subject",
         value=st.session_state.subject_template,
         key="tpl_subject_input",
     )
     body_in = st.text_area(
-        "Email Body (placeholders: {name}, {class_name}, {attendance},"
-        " {threshold}, {start_date}, {end_date})",
+        "Low-Attendance Email Body (placeholders: {name}, {class_name},"
+        " {attendance}, {threshold}, {date})",
         value=st.session_state.body_template,
         height=135,
         key="tpl_body_input",
@@ -2829,18 +2383,18 @@ elif st.session_state.current_view == "slot_4":
         st.success("Template saved!")
     with c_t2:
       if st.button(
-          f"📧 Send Emails to {len(defaulters_df)} Defaulter(s) in"
+          f"📧 Send Low-Attendance Emails to {len(defaulters_df)} Student(s) in"
           f" {active_cls['name']} Now",
-          key=f"manual_send_tab4_btn_{active_cls['id']}",
+          key=f"manual_send_slot3_btn_{active_cls['id']}",
           disabled=defaulters_df.empty,
           use_container_width=True,
       ):
         st.session_state.subject_template = subj_in
         st.session_state.body_template = body_in
-        with st.spinner("Sending emails..."):
+        with st.spinner("Sending low-attendance emails..."):
           ok, fail = dispatch_defaulter_emails(
               defaulters_df,
-              trigger_label="Manual Send",
+              trigger_label="Manual Low Attendance Send",
               class_obj=active_cls,
           )
         st.success(f"Sent {ok} email(s), {fail} failed.")
@@ -2855,12 +2409,12 @@ elif st.session_state.current_view == "slot_4":
       )
 
 # ------------------------------------------
-# SUB-PAGE 5: EDITABLE CLASS NOTICE MAILER
+# SLOT 04: SEPARATE CLASS & ALL-CLASS NOTICE MAILER
 # ------------------------------------------
-elif st.session_state.current_view == "slot_5":
+elif st.session_state.current_view == "slot_4":
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
-  notice_sel_key = "slot5_selected_class_ids"
+  notice_sel_key = "slot4_selected_class_ids"
 
   if notice_sel_key not in st.session_state:
     st.session_state[notice_sel_key] = [active_cls["id"]]
@@ -2880,11 +2434,11 @@ elif st.session_state.current_view == "slot_5":
     st.session_state[notice_sel_key] = [st.session_state.active_class_id]
 
   with st.container(border=True):
-    st.subheader("Editable Class Notice — Single Class or All Classes")
+    st.subheader("Separate Class or All-Class Notice Mailer")
     st.caption(
-        "Send an editable notice to one selected class or click **Select All"
-        " Classes** to email all classes at once. Placeholders: "
-        "`{name}`, `{class_name}`, `{roll_no}`, `{date}`."
+        "Send a separate notice to one selected class or click **Select All"
+        " Classes** to email all classes at once. Placeholders:"
+        " `{name}`, `{class_name}`, `{roll_no}`, `{date}`."
     )
 
     sel_col1, sel_col2, sel_col3 = st.columns(
@@ -2903,14 +2457,14 @@ elif st.session_state.current_view == "slot_5":
     with sel_col2:
       st.button(
           "☑️ Select All Classes",
-          key="slot5_select_all_btn",
+          key="slot4_select_all_btn",
           on_click=_select_all_notice_classes,
           use_container_width=True,
       )
     with sel_col3:
       st.button(
           "🎯 Active Class Only",
-          key="slot5_active_only_btn",
+          key="slot4_active_only_btn",
           on_click=_select_active_notice_class,
           use_container_width=True,
       )
@@ -2969,7 +2523,7 @@ elif st.session_state.current_view == "slot_5":
       else:
         st.warning(
             "No students found in the selected class(es). Add students in Slot"
-            " 03 first."
+            " 02 first."
         )
 
     default_subj = (
@@ -2997,7 +2551,7 @@ elif st.session_state.current_view == "slot_5":
     )
 
     if st.button(
-        f"📢 Send Editable Notice to {len(selected_class_objs)} Class(es)"
+        f"📢 Send Notice to {len(selected_class_objs)} Class(es)"
         f" ({len(valid_recipients)} recipient(s))",
         type="primary",
         key="send_class_notice_btn_multi",
