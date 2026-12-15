@@ -20,6 +20,26 @@ except Exception:
 STATE_FILE = Path("teacher_portal_data.json")
 LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
 
+DEFAULT_STUDENT_ALERT_SUBJECT = "Low Attendance Warning ({class_name}): {name}"
+DEFAULT_STUDENT_ALERT_BODY = (
+    "Dear {name},\n\n"
+    "This is a reminder for {class_name} (Roll No: {roll_no}) that your"
+    " overall attendance is currently {attendance}%, which is below the"
+    " required {threshold}% limit as of {date}.\n"
+    "Please attend classes regularly to cover the shortfall.\n\n"
+    "Regards,\nClass Teacher"
+)
+
+DEFAULT_PARENT_ALERT_SUBJECT = "Low Attendance Alert ({class_name}): {name}"
+DEFAULT_PARENT_ALERT_BODY = (
+    "Dear Parent of {name},\n\n"
+    "This is to inform you that {name} ({class_name}, Roll No: {roll_no})"
+    " currently has {attendance}% overall attendance, which is below the"
+    " required {threshold}% attendance limit as of {date}.\n"
+    "Please ensure regular attendance.\n\n"
+    "Regards,\nClass Teacher"
+)
+
 DEFAULT_STUDENTS_CLASS_1 = [
     {
         "roll_no": "101",
@@ -66,7 +86,6 @@ DEFAULT_STUDENTS_CLASS_2 = [
     },
 ]
 
-# Each preset defines separate templates for Student ("student") and Parent ("parent")
 PERSONAL_PRESETS = {
     "Custom Message": {
         "student_subject": "Notice for {name} — {class_name} ({date})",
@@ -160,7 +179,8 @@ SLOTS_CONFIG = [
         "title": "Send Attendance Alert",
         "summary": (
             "Drop marked attendance files in boxes to auto-calculate overall"
-            " % and send low-attendance alert emails to parents."
+            " % and send separate low-attendance alerts to Students ('Dear"
+            " {name}') and Parents ('Dear Parent of {name}')."
         ),
         "points": [
             (
@@ -168,12 +188,13 @@ SLOTS_CONFIG = [
                 " with P/A, present_days/total_days, or attendance %."
             ),
             (
-                "Low-attendance alert emails always go to each student's"
-                " Parent Email from Slot 05."
+                "Automatically sends separate low-attendance emails to Student"
+                " Email ('Dear {name}') and Parent Email ('Dear Parent of"
+                " {name}') by default."
             ),
             (
-                "Automatically sends parent low-attendance alerts when enabled,"
-                " or trigger manually with live template preview."
+                "Edit either template in Slot 01 anytime, or toggle off"
+                " student warning emails if you only want parent alerts."
             ),
         ],
     },
@@ -184,7 +205,8 @@ SLOTS_CONFIG = [
         "title": "Personal Notification Send Email",
         "summary": (
             "Send separate customized emails to Students ('Dear {name}') and"
-            " Parents ('Dear Parent of {name}') when Include Parent is active."
+            " Parents ('Dear Parent of {name}') with independent message"
+            " editors."
         ),
         "points": [
             (
@@ -208,7 +230,7 @@ SLOTS_CONFIG = [
         "title": "Defaulter List",
         "summary": (
             "Inspect students below the class attendance limit, see recovery"
-            " classes needed, and export or email defaulters' parents."
+            " classes needed, and export or email defaulters & parents."
         ),
         "points": [
             (
@@ -220,8 +242,8 @@ SLOTS_CONFIG = [
                 " needed to reach the cutoff."
             ),
             (
-                "Download CSV or send low-attendance alert emails to all"
-                " defaulters' parents in one click."
+                "Download CSV or send separate low-attendance alert emails to"
+                " defaulters' students and parents in one click."
             ),
         ],
     },
@@ -600,23 +622,31 @@ def build_workspace_payload(email_key: str) -> dict:
       "auto_send_on_upload": bool(
           st.session_state.get("auto_send_on_upload", True)
       ),
+      "alert_include_student": bool(
+          st.session_state.get("alert_include_student", True)
+      ),
+      "student_subject_template": str(
+          st.session_state.get(
+              "student_subject_template",
+              DEFAULT_STUDENT_ALERT_SUBJECT,
+          )
+      ),
+      "student_body_template": str(
+          st.session_state.get(
+              "student_body_template",
+              DEFAULT_STUDENT_ALERT_BODY,
+          )
+      ),
       "subject_template": str(
           st.session_state.get(
               "subject_template",
-              "Low Attendance Alert ({class_name}): {name}",
+              DEFAULT_PARENT_ALERT_SUBJECT,
           )
       ),
       "body_template": str(
           st.session_state.get(
               "body_template",
-              (
-                  "Dear Parent,\n\n"
-                  "This is to inform you that {name} ({class_name}) currently"
-                  " has {attendance}% overall attendance, which is below the"
-                  " required {threshold}% attendance limit.\n"
-                  "Please ensure regular attendance.\n\n"
-                  "Regards,\nClass Teacher"
-              ),
+              DEFAULT_PARENT_ALERT_BODY,
           )
       ),
       "dispatch_history": st.session_state.get("dispatch_history", []),
@@ -658,24 +688,20 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   st.session_state.auto_send_on_upload = bool(
       data.get("auto_send_on_upload", True)
   )
+  st.session_state.alert_include_student = bool(
+      data.get("alert_include_student", True)
+  )
+  st.session_state.student_subject_template = str(
+      data.get("student_subject_template") or DEFAULT_STUDENT_ALERT_SUBJECT
+  )
+  st.session_state.student_body_template = str(
+      data.get("student_body_template") or DEFAULT_STUDENT_ALERT_BODY
+  )
   st.session_state.subject_template = str(
-      data.get(
-          "subject_template",
-          "Low Attendance Alert ({class_name}): {name}",
-      )
+      data.get("subject_template") or DEFAULT_PARENT_ALERT_SUBJECT
   )
   st.session_state.body_template = str(
-      data.get(
-          "body_template",
-          (
-              "Dear Parent,\n\n"
-              "This is to inform you that {name} ({class_name}) currently"
-              " has {attendance}% overall attendance, which is below the"
-              " required {threshold}% attendance limit.\n"
-              "Please ensure regular attendance.\n\n"
-              "Regards,\nClass Teacher"
-          ),
-      )
+      data.get("body_template") or DEFAULT_PARENT_ALERT_BODY
   )
   raw_hist = data.get("dispatch_history")
   st.session_state.dispatch_history = (
@@ -790,57 +816,6 @@ def render_message_text(
   for k, v in values.items():
     out = out.replace(f"{{{k}}}", v)
   return out
-
-
-def send_single_smtp_email(
-    recipient_email: str,
-    subject_line: str,
-    body_text: str,
-    sender_email: str,
-    app_password: str,
-) -> None:
-  cleaned_pw = normalize_app_password(app_password)
-  if not cleaned_pw:
-    raise ValueError(
-        "Gmail 16-character App Password is missing or could not be decrypted."
-    )
-  msg = EmailMessage()
-  msg["Subject"] = subject_line
-  msg["From"] = sender_email.strip()
-  msg["To"] = recipient_email.strip()
-  msg.set_content(body_text)
-
-  with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
-    smtp.starttls()
-    smtp.login(sender_email.strip(), cleaned_pw)
-    smtp.send_message(msg)
-
-
-def send_email_alert(
-    student_name: str,
-    attendance: float,
-    parent_email: str,
-    subject_line: str,
-    custom_message: str,
-    sender_email: str,
-    app_password: str,
-    threshold: int,
-    class_name: str,
-    roll_no: str = "",
-) -> None:
-  subj = render_message_text(
-      subject_line, student_name, attendance, threshold, class_name, roll_no
-  )
-  body = render_message_text(
-      custom_message, student_name, attendance, threshold, class_name, roll_no
-  )
-  send_single_smtp_email(
-      recipient_email=parent_email,
-      subject_line=subj,
-      body_text=body,
-      sender_email=sender_email,
-      app_password=app_password,
-  )
 
 
 def load_spreadsheet_dataframe(file_obj, sheet_name=None) -> pd.DataFrame:
@@ -1108,21 +1083,18 @@ def init_state() -> None:
     st.session_state.active_class_id = "class_1"
   if "auto_send_on_upload" not in st.session_state:
     st.session_state.auto_send_on_upload = True
+  if "alert_include_student" not in st.session_state:
+    st.session_state.alert_include_student = True
   if "include_parent_in_personal" not in st.session_state:
-    st.session_state.include_parent_in_personal = False
+    st.session_state.include_parent_in_personal = True
+  if "student_subject_template" not in st.session_state:
+    st.session_state.student_subject_template = DEFAULT_STUDENT_ALERT_SUBJECT
+  if "student_body_template" not in st.session_state:
+    st.session_state.student_body_template = DEFAULT_STUDENT_ALERT_BODY
   if "subject_template" not in st.session_state:
-    st.session_state.subject_template = (
-        "Low Attendance Alert ({class_name}): {name}"
-    )
+    st.session_state.subject_template = DEFAULT_PARENT_ALERT_SUBJECT
   if "body_template" not in st.session_state:
-    st.session_state.body_template = (
-        "Dear Parent,\n\n"
-        "This is to inform you that {name} ({class_name}) currently"
-        " has {attendance}% overall attendance, which is below the"
-        " required {threshold}% attendance limit.\n"
-        "Please ensure regular attendance.\n\n"
-        "Regards,\nClass Teacher"
-    )
+    st.session_state.body_template = DEFAULT_PARENT_ALERT_BODY
   if "dispatch_history" not in st.session_state:
     st.session_state.dispatch_history = []
   if "last_banner_msg" not in st.session_state:
@@ -1216,7 +1188,8 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
 def dispatch_defaulter_emails(
     defaulters_df: pd.DataFrame, trigger_label: str, class_obj: dict
 ) -> tuple[int, int, list[str]]:
-  """Low-attendance alert emails are always sent to parent_email."""
+  """Automatically sends separate low-attendance emails to Parent ('Dear Parent of {name}')
+  and Student ('Dear {name}'), using the editable templates."""
   sent_ok = 0
   sent_fail = 0
   sent_names = []
@@ -1225,39 +1198,116 @@ def dispatch_defaulter_emails(
   class_name = str(class_obj.get("name", "Class"))
   today_str = str(date.today())
 
-  for _, student in defaulters_df.iterrows():
-    s_name = str(student.get("name", "Student"))
-    s_roll = str(student.get("roll_no", ""))
-    p_email = str(student.get("parent_email") or "").strip()
-    s_att = float(student.get("attendance", 0.0))
+  sender_email = str(st.session_state.get("teacher_email", "")).strip()
+  app_password = normalize_app_password(
+      st.session_state.get("teacher_app_password", "")
+  )
+  include_student_alert = bool(
+      st.session_state.get("alert_include_student", True)
+  )
 
-    if not is_valid_email(p_email):
-      sent_fail += 1
-      errors.append(
-          f"{s_name} (Roll {s_roll}): missing or invalid Parent Email"
-          " (low-attendance alerts are sent to parents)"
-      )
-      continue
+  if not sender_email or not app_password:
+    return (
+        0,
+        len(defaulters_df),
+        [
+            "Missing Teacher Gmail or saved 16-character Gmail App Password."
+            " Open the App Password Manager above to update it."
+        ],
+    )
 
-    try:
-      send_email_alert(
-          student_name=s_name,
-          attendance=s_att,
-          parent_email=p_email,
-          subject_line=st.session_state.subject_template,
-          custom_message=st.session_state.body_template,
-          sender_email=st.session_state.teacher_email,
-          app_password=st.session_state.teacher_app_password,
-          threshold=threshold,
-          class_name=class_name,
-          roll_no=s_roll,
-      )
-      sent_ok += 1
-      sent_names.append(f"{s_name} -> Parent ({p_email}, {s_att}%)")
-    except Exception as exc:
-      sent_fail += 1
-      errors.append(f"{s_name} -> Parent ({p_email}): {exc}")
+  try:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
+      smtp.starttls()
+      smtp.login(sender_email, app_password)
 
+      for _, student in defaulters_df.iterrows():
+        s_name = str(student.get("name", "Student")).strip()
+        s_roll = str(student.get("roll_no", "")).strip()
+        s_email = str(student.get("email") or "").strip()
+        p_email = str(student.get("parent_email") or "").strip()
+        s_att = float(student.get("attendance", 0.0))
+
+        # 1. Parent Low-Attendance Alert ("Dear Parent of {name}, ...")
+        if is_valid_email(p_email):
+          try:
+            p_subj = render_message_text(
+                st.session_state.subject_template,
+                s_name,
+                s_att,
+                threshold,
+                class_name,
+                s_roll,
+            )
+            p_body = render_message_text(
+                st.session_state.body_template,
+                s_name,
+                s_att,
+                threshold,
+                class_name,
+                s_roll,
+            )
+            msg_p = EmailMessage()
+            msg_p["Subject"] = p_subj
+            msg_p["From"] = sender_email
+            msg_p["To"] = p_email
+            msg_p.set_content(p_body)
+            smtp.send_message(msg_p)
+            sent_ok += 1
+            sent_names.append(f"{s_name} [Parent: {p_email}, {s_att}%]")
+          except Exception as exc:
+            sent_fail += 1
+            errors.append(f"{s_name} [Parent {p_email}]: {exc}")
+        else:
+          sent_fail += 1
+          errors.append(
+              f"{s_name} (Roll {s_roll}): missing or invalid Parent Email"
+          )
+
+        # 2. Student Low-Attendance Warning ("Dear {name}, ...") — automatic by default
+        if include_student_alert:
+          if is_valid_email(s_email):
+            try:
+              s_subj = render_message_text(
+                  st.session_state.student_subject_template,
+                  s_name,
+                  s_att,
+                  threshold,
+                  class_name,
+                  s_roll,
+              )
+              s_body = render_message_text(
+                  st.session_state.student_body_template,
+                  s_name,
+                  s_att,
+                  threshold,
+                  class_name,
+                  s_roll,
+              )
+              msg_s = EmailMessage()
+              msg_s["Subject"] = s_subj
+              msg_s["From"] = sender_email
+              msg_s["To"] = s_email
+              msg_s.set_content(s_body)
+              smtp.send_message(msg_s)
+              sent_ok += 1
+              sent_names.append(f"{s_name} [Student: {s_email}, {s_att}%]")
+            except Exception as exc:
+              sent_fail += 1
+              errors.append(f"{s_name} [Student {s_email}]: {exc}")
+          else:
+            sent_fail += 1
+            errors.append(
+                f"{s_name} (Roll {s_roll}): missing or invalid Student Email"
+            )
+  except Exception as smtp_exc:
+    return 0, len(defaulters_df), [f"Gmail SMTP error: {smtp_exc}"]
+
+  mode_tag = (
+      "Separate Student & Parent"
+      if include_student_alert
+      else "Parent Only"
+  )
   err_note = f" | Errors: {'; '.join(errors[:2])}" if errors else ""
   st.session_state.dispatch_history.insert(
       0,
@@ -1266,7 +1316,7 @@ def dispatch_defaulter_emails(
           "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
-          "trigger": f"{trigger_label} [Parent Only]{err_note}",
+          "trigger": f"{trigger_label} [{mode_tag}]{err_note}",
           "cutoff": f"{threshold}%",
           "sent": int(sent_ok),
           "failed": int(sent_fail),
@@ -1347,7 +1397,6 @@ def send_personal_notification_emails(
             "date": today_str,
         }
 
-        # 1. Send Student-tailored email ("Dear {name}, ...")
         if is_valid_email(s_email):
           try:
             msg_s = EmailMessage()
@@ -1373,7 +1422,6 @@ def send_personal_notification_emails(
               " Student Email"
           )
 
-        # 2. If Include Parent is toggled, send Parent-tailored email ("Dear Parent of {name}, ...")
         if include_parent:
           if is_valid_email(p_email):
             try:
@@ -1853,10 +1901,10 @@ if not st.session_state.logged_in:
             <div class="login-pill">🌿 AttendFlow • Futuristic Teacher Studio</div>
             <h1 class="login-hero-title">Smart Attendance Alerts, Personal Mails &amp; Defaulter Insights</h1>
             <p class="login-hero-sub">
-                Built for every teacher to save hours every week: upload marked
-                attendance files in boxes, auto-calculate overall %, send parent
-                low-attendance alerts &amp; separate student/parent emails,
-                estimate recovery classes, and trace every mail.
+                Built for every teacher: drop marked attendance files in boxes,
+                auto-calculate overall %, automatically send separate
+                Student ('Dear Student') and Parent ('Dear Parent') alerts &amp;
+                personal emails, and trace every dispatch.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -1868,8 +1916,8 @@ if not st.session_state.logged_in:
                     01 Send Attendance Alert • 02 Personal Notification Send Email • 03 Defaulter List • 04 Trace Emails • 05 Adding Student Info.
                 </div>
                 <div class="login-feature-item">
-                    <strong>👨‍👩‍👧 Separate Student &amp; Parent Personalization</strong>
-                    Students receive 'Dear Student Name' while Parents receive 'Dear Parent of Student Name' with independent message editors.
+                    <strong>👨‍👩‍👧 Automatic Separate Student &amp; Parent Mails</strong>
+                    Both low-attendance alerts and personal emails send separate tailored messages to Students and Parents by default—editable anytime.
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -2310,23 +2358,24 @@ class_students = active_cls.get("students", [])
 # SLOT 01: SEND ATTENDANCE ALERT
 # ------------------------------------------
 if st.session_state.current_view == "slot_1":
-  col_box, col_tpl = st.columns([1.2, 1.15], gap="large")
+  with st.container(border=True):
+    st.subheader("📦 Marked Attendance Upload Boxes")
+    st.caption(
+        f"Drop marked attendance files (.csv or .xlsx) for"
+        f" **{active_cls['name']}**. Low-attendance alerts automatically send"
+        " separate emails to **Student (`Dear {name}`)** and **Parent (`Dear"
+        " Parent of {name}`)**."
+    )
 
-  with col_box:
-    with st.container(border=True):
-      st.subheader("📦 Marked Attendance Upload Boxes")
-      st.caption(
-          f"Drop marked attendance files (.csv or .xlsx) for"
-          f" **{active_cls['name']}**. Low-attendance alerts are always sent"
-          " to each student's **Parent Email** from Slot 05."
-      )
-
+    up_c1, up_c2 = st.columns(2, gap="large")
+    with up_c1:
       marked_batch_files = st.file_uploader(
           "Marked Attendance Box A (Lectures / Primary Sheet)",
           type=["csv", "xlsx"],
           accept_multiple_files=True,
           key=f"marked_att_box_a_{active_cls['id']}",
       )
+    with up_c2:
       marked_extra_files = st.file_uploader(
           "Marked Attendance Box B (Labs / Extra Subject Sheets)",
           type=["csv", "xlsx"],
@@ -2334,9 +2383,10 @@ if st.session_state.current_view == "slot_1":
           key=f"marked_att_box_b_{active_cls['id']}",
       )
 
+    opt_c1, opt_c2 = st.columns(2)
+    with opt_c1:
       send_on_calc_chk = st.checkbox(
-          "Automatically send low-attendance alert emails to parents after"
-          " calculating overall %",
+          "Automatically send low-attendance alerts after calculating overall %",
           value=bool(st.session_state.auto_send_on_upload),
           key=f"send_on_calc_checkbox_{active_cls['id']}",
       )
@@ -2344,139 +2394,163 @@ if st.session_state.current_view == "slot_1":
         st.session_state.auto_send_on_upload = send_on_calc_chk
         save_persistent_data()
 
-      combined_marked_files = list(marked_batch_files or []) + list(
-          marked_extra_files or []
+    with opt_c2:
+      inc_stud_alert_chk = st.checkbox(
+          "Send separate Student Warning ('Dear {name}') alongside Parent Alert"
+          " ('Dear Parent of {name}')",
+          value=bool(st.session_state.alert_include_student),
+          key=f"alert_inc_student_checkbox_{active_cls['id']}",
       )
+      if inc_stud_alert_chk != st.session_state.alert_include_student:
+        st.session_state.alert_include_student = inc_stud_alert_chk
+        save_persistent_data()
+        st.rerun()
 
-      if st.button(
-          f"📊 Calculate Overall % & Send Parent Alerts ({len(combined_marked_files)}"
-          " File(s))",
-          type="primary",
-          key=f"calc_marked_att_btn_{active_cls['id']}",
-          disabled=(len(combined_marked_files) == 0),
-          use_container_width=True,
-      ):
-        files_ok, studs_ok, parse_errs = calculate_overall_from_files(
-            active_cls, combined_marked_files
+    combined_marked_files = list(marked_batch_files or []) + list(
+        marked_extra_files or []
+    )
+
+    if st.button(
+        f"📊 Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
+        " File(s))",
+        type="primary",
+        key=f"calc_marked_att_btn_{active_cls['id']}",
+        disabled=(len(combined_marked_files) == 0),
+        use_container_width=True,
+    ):
+      files_ok, studs_ok, parse_errs = calculate_overall_from_files(
+          active_cls, combined_marked_files
+      )
+      for err_item in parse_errs:
+        st.warning(err_item)
+
+      if studs_ok > 0:
+        save_persistent_data()
+        new_summary = compute_student_summary(
+            active_cls.get("students", []),
+            threshold=class_threshold,
         )
-        for err_item in parse_errs:
-          st.warning(err_item)
+        new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
 
-        if studs_ok > 0:
-          save_persistent_data()
-          new_summary = compute_student_summary(
-              active_cls.get("students", []),
-              threshold=class_threshold,
-          )
-          new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
-
-          if (
-              st.session_state.auto_send_on_upload
-              and not new_defaulters.empty
+        if st.session_state.auto_send_on_upload and not new_defaulters.empty:
+          with st.spinner(
+              "Overall % calculated — sending separate Student & Parent"
+              " low-attendance alerts..."
           ):
-            with st.spinner(
-                "Overall % calculated — sending low-attendance alerts to"
-                " parents..."
-            ):
-              ok, fail, send_errs = dispatch_defaulter_emails(
-                  new_defaulters,
-                  trigger_label="Auto After Marked Attendance Upload",
-                  class_obj=active_cls,
-              )
-            st.session_state.last_banner_msg = (
-                f"[{active_cls['name']}] Calculated {files_ok} file(s) for"
-                f" {studs_ok} student(s) • Sent {ok} parent alert(s), {fail}"
-                " failed."
+            ok, fail, send_errs = dispatch_defaulter_emails(
+                new_defaulters,
+                trigger_label="Auto After Marked Attendance Upload",
+                class_obj=active_cls,
             )
-            for s_err in send_errs[:5]:
-              st.error(s_err)
-          else:
-            st.session_state.last_banner_msg = (
-                f"[{active_cls['name']}] Calculated overall attendance from"
-                f" {files_ok} file(s) for {studs_ok} student(s)."
-            )
-          save_persistent_data()
-          st.rerun()
-        elif not parse_errs:
-          st.warning("No valid attendance rows found in the uploaded files.")
+          st.session_state.last_banner_msg = (
+              f"[{active_cls['name']}] Calculated {files_ok} file(s) for"
+              f" {studs_ok} student(s) • Sent {ok} alert email(s), {fail}"
+              " failed."
+          )
+          for s_err in send_errs[:5]:
+            st.error(s_err)
+        else:
+          st.session_state.last_banner_msg = (
+              f"[{active_cls['name']}] Calculated overall attendance from"
+              f" {files_ok} file(s) for {studs_ok} student(s)."
+          )
+        save_persistent_data()
+        st.rerun()
+      elif not parse_errs:
+        st.warning("No valid attendance rows found in the uploaded files.")
 
-    with st.container(border=True):
-      st.subheader(f"Calculated Overall Attendance — {active_cls['name']}")
-      if not summary_df.empty:
-        st.dataframe(
-            summary_df[
-                [
-                    "roll_no",
-                    "name",
-                    "parent_email",
-                    "attendance",
-                    "shortfall",
-                    "status",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "roll_no": "Roll No",
-                "name": "Student Name",
-                "parent_email": "Parent Email (Alert Target)",
-                "attendance": st.column_config.NumberColumn(
-                    "Overall %", format="%.1f%%"
-                ),
-                "shortfall": st.column_config.NumberColumn(
-                    "Shortfall %", format="%.1f%%"
-                ),
-                "status": "Risk Tier",
-            },
-        )
-      else:
-        st.info("No students in this class yet. Add student info in **Slot 05**.")
+  with st.container(border=True):
+    st.subheader("✉️ Automatic Low-Attendance Alert Templates (Student & Parent)")
+    st.caption(
+        "Default templates are separate and automatic—edit either message"
+        " anytime. Placeholders: `{name}`, `{class_name}`, `{roll_no}`,"
+        " `{attendance}`, `{threshold}`, `{date}`."
+    )
 
-  with col_tpl:
-    with st.container(border=True):
-      st.subheader("✉️ Parent Attendance Alert Template")
-      st.caption(
-          "Low-attendance alerts always go to **Parent Email**. Placeholders:"
-          " `{name}`, `{class_name}`, `{roll_no}`, `{attendance}`,"
-          " `{threshold}`, `{date}`."
+    tpl_col_s, tpl_col_p = st.columns(2, gap="large")
+    with tpl_col_s:
+      st.markdown("#### 🎓 Student Low-Attendance Template (`Dear {name}`)")
+      stud_subj_in = st.text_input(
+          "Student Alert Subject",
+          value=st.session_state.student_subject_template,
+          key="tpl_student_subject_input_slot1",
+          disabled=not st.session_state.alert_include_student,
+      )
+      stud_body_in = st.text_area(
+          "Student Alert Message",
+          value=st.session_state.student_body_template,
+          height=155,
+          key="tpl_student_body_input_slot1",
+          disabled=not st.session_state.alert_include_student,
       )
 
-      subj_in = st.text_input(
-          "Attendance Alert Subject",
+    with tpl_col_p:
+      st.markdown(
+          "#### 👨‍👩‍👧 Parent Low-Attendance Template (`Dear Parent of {name}`)"
+      )
+      par_subj_in = st.text_input(
+          "Parent Alert Subject",
           value=st.session_state.subject_template,
-          key="tpl_subject_input_slot1",
+          key="tpl_parent_subject_input_slot1",
       )
-      body_in = st.text_area(
-          "Attendance Alert Message",
+      par_body_in = st.text_area(
+          "Parent Alert Message",
           value=st.session_state.body_template,
           height=155,
-          key="tpl_body_input_slot1",
+          key="tpl_parent_body_input_slot1",
       )
 
-      sample_name = (
-          str(defaulters_df.iloc[0]["name"])
-          if not defaulters_df.empty
-          else "Aadarsh Patil"
-      )
-      sample_att = (
-          float(defaulters_df.iloc[0]["attendance"])
-          if not defaulters_df.empty
-          else 55.6
-      )
-      sample_roll = (
-          str(defaulters_df.iloc[0]["roll_no"])
-          if not defaulters_df.empty
-          else "101"
-      )
+    sample_name = (
+        str(defaulters_df.iloc[0]["name"])
+        if not defaulters_df.empty
+        else "Aadarsh Patil"
+    )
+    sample_att = (
+        float(defaulters_df.iloc[0]["attendance"])
+        if not defaulters_df.empty
+        else 55.6
+    )
+    sample_roll = (
+        str(defaulters_df.iloc[0]["roll_no"])
+        if not defaulters_df.empty
+        else "101"
+    )
 
-      with st.expander("👁️ Live Email Preview", expanded=False):
+    with st.expander(
+        f"👁️ Live Rendered Preview (Sample: {sample_name})", expanded=False
+    ):
+      pv_s, pv_p = st.columns(2, gap="large")
+      with pv_s:
         st.markdown(
-            "**Subject:**"
-            f" {render_message_text(subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
+            "**🎓 Student Email (`Dear " + sample_name + "`):**"
+        )
+        st.markdown(
+            "*Subject:*"
+            f" {render_message_text(stud_subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
         )
         st.text(
             render_message_text(
-                body_in,
+                stud_body_in,
+                sample_name,
+                sample_att,
+                class_threshold,
+                active_cls["name"],
+                sample_roll,
+            )
+        )
+      with pv_p:
+        st.markdown(
+            "**👨‍👩‍👧 Parent Email (`Dear Parent of "
+            + sample_name
+            + "`):**"
+        )
+        st.markdown(
+            "*Subject:*"
+            f" {render_message_text(par_subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
+        )
+        st.text(
+            render_message_text(
+                par_body_in,
                 sample_name,
                 sample_att,
                 class_threshold,
@@ -2485,37 +2559,75 @@ if st.session_state.current_view == "slot_1":
             )
         )
 
-      b1, b2 = st.columns(2)
-      with b1:
-        if st.button(
-            "💾 Save Alert Template",
-            key="save_tpl_btn_slot1",
-            use_container_width=True,
-        ):
-          st.session_state.subject_template = subj_in
-          st.session_state.body_template = body_in
-          save_persistent_data()
-          st.success("Attendance alert template saved!")
+    b1, b2 = st.columns(2)
+    with b1:
+      if st.button(
+          "💾 Save Student & Parent Alert Templates",
+          key="save_tpl_btn_slot1",
+          use_container_width=True,
+      ):
+        st.session_state.student_subject_template = stud_subj_in
+        st.session_state.student_body_template = stud_body_in
+        st.session_state.subject_template = par_subj_in
+        st.session_state.body_template = par_body_in
+        save_persistent_data()
+        st.success("Student & Parent attendance alert templates saved!")
 
-      with b2:
-        if st.button(
-            f"📧 Alert {len(defaulters_df)} Defaulter Parent(s)",
-            type="primary",
-            key=f"manual_send_slot1_btn_{active_cls['id']}",
-            disabled=defaulters_df.empty,
-            use_container_width=True,
-        ):
-          st.session_state.subject_template = subj_in
-          st.session_state.body_template = body_in
-          with st.spinner("Sending attendance alert emails to parents..."):
-            ok, fail, send_errs = dispatch_defaulter_emails(
-                defaulters_df,
-                trigger_label="Manual Attendance Alert Send",
-                class_obj=active_cls,
-            )
-          st.success(f"Sent {ok} parent alert(s), {fail} failed.")
-          for s_err in send_errs[:5]:
-            st.error(s_err)
+    with b2:
+      if st.button(
+          f"📧 Send Alert to {len(defaulters_df)} Defaulter(s) Now",
+          type="primary",
+          key=f"manual_send_slot1_btn_{active_cls['id']}",
+          disabled=defaulters_df.empty,
+          use_container_width=True,
+      ):
+        st.session_state.student_subject_template = stud_subj_in
+        st.session_state.student_body_template = stud_body_in
+        st.session_state.subject_template = par_subj_in
+        st.session_state.body_template = par_body_in
+        with st.spinner("Sending separate Student & Parent alert emails..."):
+          ok, fail, send_errs = dispatch_defaulter_emails(
+              defaulters_df,
+              trigger_label="Manual Attendance Alert Send",
+              class_obj=active_cls,
+          )
+        st.success(f"Sent {ok} alert email(s), {fail} failed.")
+        for s_err in send_errs[:5]:
+          st.error(s_err)
+
+  with st.container(border=True):
+    st.subheader(f"Calculated Overall Attendance — {active_cls['name']}")
+    if not summary_df.empty:
+      st.dataframe(
+          summary_df[
+              [
+                  "roll_no",
+                  "name",
+                  "email",
+                  "parent_email",
+                  "attendance",
+                  "shortfall",
+                  "status",
+              ]
+          ],
+          use_container_width=True,
+          hide_index=True,
+          column_config={
+              "roll_no": "Roll No",
+              "name": "Student Name",
+              "email": "Student Email",
+              "parent_email": "Parent Email",
+              "attendance": st.column_config.NumberColumn(
+                  "Overall %", format="%.1f%%"
+              ),
+              "shortfall": st.column_config.NumberColumn(
+                  "Shortfall %", format="%.1f%%"
+              ),
+              "status": "Risk Tier",
+          },
+      )
+    else:
+      st.info("No students in this class yet. Add student info in **Slot 05**.")
 
 # ------------------------------------------
 # SLOT 02: PERSONAL NOTIFICATION SEND EMAIL
@@ -2630,7 +2742,6 @@ elif st.session_state.current_view == "slot_2":
           else "Class Notice"
       )
 
-    # Include Parent toggle button + synchronized state
     p_btn_col, p_chk_col, p_info_col = st.columns(
         [1.35, 1.45, 2.0], vertical_alignment="center"
     )
@@ -2656,7 +2767,7 @@ elif st.session_state.current_view == "slot_2":
         st.rerun()
     with p_chk_col:
       inc_parent_val = st.checkbox(
-          "Also send separate Parent Email",
+          "Send separate Parent Email",
           value=bool(st.session_state.include_parent_in_personal),
           key="slot2_include_parent_chk",
       )
@@ -2777,7 +2888,6 @@ elif st.session_state.current_view == "slot_2":
       )
       parent_body = preset_cfg["parent_body"]
 
-    # Live side-by-side preview using the first selected student
     sample_student = (
         target_pairs[0][1]
         if target_pairs
@@ -2806,15 +2916,23 @@ elif st.session_state.current_view == "slot_2":
       if include_parent_active:
         pv1, pv2 = st.columns(2, gap="large")
         with pv1:
-          st.markdown("**🎓 Student Version:**")
+          st.markdown(
+              "**🎓 Student Version (`Dear " + sample_rep["name"] + "`):**"
+          )
           st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
           st.text(_preview_fill(student_body))
         with pv2:
-          st.markdown("**👨‍👩‍👧 Parent Version:**")
+          st.markdown(
+              "**👨‍👩‍👧 Parent Version (`Dear Parent of "
+              + sample_rep["name"]
+              + "`):**"
+          )
           st.markdown(f"*Subject:* {_preview_fill(parent_subject)}")
           st.text(_preview_fill(parent_body))
       else:
-        st.markdown("**🎓 Student Version:**")
+        st.markdown(
+            "**🎓 Student Version (`Dear " + sample_rep["name"] + "`):**"
+        )
         st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
         st.text(_preview_fill(student_body))
 
@@ -2864,7 +2982,8 @@ elif st.session_state.current_view == "slot_3":
     st.subheader(f"Defaulter List — {active_cls['name']}")
     st.caption(
         f"Students strictly below {class_threshold}% overall attendance."
-        " Low-attendance alert emails always go to **Parent Email**."
+        " Clicking Send Alert Emails dispatches separate Student (`Dear"
+        " {name}`) and Parent (`Dear Parent of {name}`) alerts."
     )
 
     calc_count = (
@@ -2886,6 +3005,7 @@ elif st.session_state.current_view == "slot_3":
               [
                   "roll_no",
                   "name",
+                  "email",
                   "parent_email",
                   "attendance",
                   "shortfall",
@@ -2897,6 +3017,7 @@ elif st.session_state.current_view == "slot_3":
           column_config={
               "roll_no": "Roll No",
               "name": "Student Name",
+              "email": "Student Email",
               "parent_email": "Parent Email",
               "attendance": st.column_config.NumberColumn(
                   "Overall %", format="%.1f%%"
@@ -2937,19 +3058,21 @@ elif st.session_state.current_view == "slot_3":
         )
       with d_col2:
         if st.button(
-            "📧 Send Alert Emails to All"
-            f" {len(defaulters_df)} Defaulter Parent(s)",
+            "📧 Send Student & Parent Alerts to"
+            f" {len(defaulters_df)} Defaulter(s)",
             type="primary",
             key=f"send_defaulters_slot3_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          with st.spinner("Sending defaulter alert emails to parents..."):
+          with st.spinner(
+              "Sending separate Student & Parent defaulter alerts..."
+          ):
             ok, fail, send_errs = dispatch_defaulter_emails(
                 defaulters_df,
                 trigger_label="Defaulter List Direct Alert",
                 class_obj=active_cls,
             )
-          st.success(f"Sent {ok} parent alert(s), {fail} failed.")
+          st.success(f"Sent {ok} alert email(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
 
