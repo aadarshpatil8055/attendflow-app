@@ -65,95 +65,117 @@ SLOTS_CONFIG = [
     {
         "id": "slot_1",
         "step": "01",
-        "tag": "SHORTFALL ANALYTICS",
-        "title": "Low Attendance List & Alerts",
+        "tag": "ATTENDANCE ALERTS",
+        "title": "Send Attendance Alert",
         "summary": (
-            "View students in the selected class below the attendance limit and"
-            " send low-attendance alert emails."
+            "Drop marked attendance files in boxes to auto-calculate overall"
+            " % and send low-attendance alert emails."
         ),
         "points": [
             (
-                "Lists students strictly below the active class's minimum"
-                " attendance % limit."
+                "Upload one or more marked attendance files (.csv / .xlsx)"
+                " with P/A, present_days/total_days, or attendance %."
             ),
             (
-                "Shows calculated overall attendance %, required limit %, and"
-                " shortfall %."
+                "Student emails are matched automatically from Slot 05 (Adding"
+                " Student Info) — no email column needed in attendance sheets."
             ),
             (
-                "Download the low-attendance list as CSV or send alert emails"
-                " with one click."
+                "Automatically sends low-attendance alerts when enabled, or send"
+                " manually anytime."
             ),
         ],
     },
     {
         "id": "slot_2",
         "step": "02",
-        "tag": "ROSTER & MARKED ATTENDANCE BOXES",
-        "title": "Student Info & Marked Attendance Upload Boxes",
+        "tag": "PERSONAL & CLASS MAILS",
+        "title": "Personal Notification Send Email",
         "summary": (
-            "Add students, upload student info, and drop marked attendance"
-            " files in boxes to auto-calculate overall % and send alerts."
+            "Send personal emails to selected student(s), a separate class, or"
+            " all classes at once."
         ),
         "points": [
             (
-                "Add individual students (Roll No, Name, Email ID) or upload a"
-                " Student Info sheet."
+                "Choose individual student(s) in the active class or pick"
+                " specific/all classes."
             ),
             (
-                "Add one or multiple marked attendance files (.csv / .xlsx)"
-                " in the Marked Attendance Upload Boxes."
+                "Edit subject and body freely using {name}, {class_name},"
+                " {roll_no}, and {date}."
             ),
             (
-                "Automatically calculates overall attendance % across all"
-                " uploaded files and sends low-attendance emails."
+                "Every sent personal notification is logged automatically in"
+                " Slot 04 (Trace Emails)."
             ),
         ],
     },
     {
         "id": "slot_3",
         "step": "03",
-        "tag": "AUTOMATION & LOGS",
-        "title": "Auto-Email Rules & Dispatch History",
+        "tag": "SHORTFALL ANALYTICS",
+        "title": "Defaulter List",
         "summary": (
-            "Configure automatic low-attendance emails after overall %"
-            " calculation, edit templates, and check logs."
+            "View students strictly below the active class's attendance % limit"
+            " and export or email them."
         ),
         "points": [
             (
-                "Toggle automatic low-attendance emails when marked attendance"
-                " files are calculated."
+                "Shows every student in the active class below the class"
+                " attendance limit %."
             ),
             (
-                "Customize subject and message templates with placeholders like"
-                " {name}, {class_name}, {attendance}, and {threshold}."
+                "Displays calculated overall attendance % and exact shortfall"
+                " %."
             ),
             (
-                "Audit sent emails with timestamps, class names, triggers, and"
-                " delivery counts."
+                "Export the Defaulter List as CSV or send alert emails to all"
+                " defaulters."
             ),
         ],
     },
     {
         "id": "slot_4",
         "step": "04",
-        "tag": "SEPARATE & CLASS MAILS",
-        "title": "Separate Class & All-Class Notice Mailer",
+        "tag": "DELIVERY AUDIT & LOGS",
+        "title": "Trace Emails",
         "summary": (
-            "Send separate emails to one selected class or mail all classes at"
-            " once with an editable message."
+            "Trace all sent attendance alerts and personal notifications with"
+            " filters and CSV export."
         ),
         "points": [
             (
-                "Choose a single class for separate class notices or select all"
-                " classes at once."
+                "Shows total emails delivered, failed/skipped counts, and"
+                " batch summaries."
             ),
             (
-                "Edit the notice subject and body freely before every send."
+                "Filter logs by class name or mail type (Attendance Alert vs."
+                " Personal Notification)."
+            ),
+            ("Download the email trace log as CSV or clear history anytime."),
+        ],
+    },
+    {
+        "id": "slot_5",
+        "step": "05",
+        "tag": "STUDENT ROSTER",
+        "title": "Adding Student Info",
+        "summary": (
+            "Add individual students or bulk-import Student Info (.csv /"
+            " .xlsx) with Roll No, Name, and Email ID."
+        ),
+        "points": [
+            (
+                "Add single students (Roll No, Student Name, Email ID) to the"
+                " active class."
             ),
             (
-                "Supports {name}, {class_name}, {roll_no}, and {date}"
-                " placeholders and logs every dispatch."
+                "Upload .csv or .xlsx student info to replace or merge by Roll"
+                " No."
+            ),
+            (
+                "Update student contact info while calculated overall % stays"
+                " read-only."
             ),
         ],
     },
@@ -625,7 +647,6 @@ def load_teacher_workspace(email_key: str) -> dict:
 
 
 def clear_active_class_percentages() -> None:
-  """Keeps class name, class limit, and student contact info intact; clears calculated attendance."""
   active_cls = get_active_class()
   preserved_name = str(active_cls.get("name", "Class")).strip()
   for idx, s in enumerate(active_cls.get("students", [])):
@@ -700,7 +721,6 @@ def load_spreadsheet_dataframe(file_obj, sheet_name=None) -> pd.DataFrame:
 
 
 def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
-  """Extracts roll_no, name, email, and (present_units, total_units) from a marked attendance sheet."""
   df = df.copy()
   df.columns = [str(col).strip().lower() for col in df.columns]
 
@@ -804,7 +824,6 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
 def calculate_overall_from_files(
     active_cls: dict, file_objects: list
 ) -> tuple[int, int, list[str]]:
-  """Aggregates all marked attendance files in the upload box(es) and updates overall %."""
   cur_students = active_cls.setdefault("students", [])
   by_roll = {
       str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
@@ -1052,6 +1071,7 @@ def dispatch_defaulter_emails(
       0,
       {
           "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+          "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
           "trigger": str(trigger_label),
@@ -1065,10 +1085,11 @@ def dispatch_defaulter_emails(
   return sent_ok, sent_fail
 
 
-def send_class_notice_emails(
+def send_personal_notification_emails(
     notice_subject: str,
     notice_body: str,
-    target_classes: list[dict],
+    target_pairs: list[tuple[dict, dict]],
+    trigger_label: str,
 ) -> tuple[int, int, list[str]]:
   sent_ok = 0
   sent_fail = 0
@@ -1080,14 +1101,9 @@ def send_class_notice_emails(
   )
 
   if not sender_email or not app_password:
-    total_students = sum(
-        len(c.get("students") or [])
-        for c in target_classes
-        if isinstance(c, dict)
-    )
     return (
         0,
-        total_students,
+        len(target_pairs),
         [
             "Missing Teacher Gmail or saved 16-character Gmail App Password."
             " Set or update your 16-character Gmail App Password first."
@@ -1095,84 +1111,87 @@ def send_class_notice_emails(
     )
 
   today_str = str(date.today())
+  per_class_stats: dict[str, dict] = {}
 
   try:
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
       smtp.starttls()
       smtp.login(sender_email, app_password)
 
-      for class_obj in target_classes:
-        if not isinstance(class_obj, dict):
+      for idx, (class_obj, student) in enumerate(target_pairs):
+        if not isinstance(class_obj, dict) or not isinstance(student, dict):
           continue
         class_name = str(class_obj.get("name", "Class")).strip()
-        class_ok = 0
-        class_fail = 0
-        students_list = [
-            s
-            for s in (class_obj.get("students") or [])
-            if isinstance(s, dict)
-        ]
+        stat_bucket = per_class_stats.setdefault(
+            class_name,
+            {
+                "threshold": class_obj.get("threshold", 75),
+                "ok": 0,
+                "fail": 0,
+                "names": [],
+            },
+        )
 
-        for idx, student in enumerate(students_list):
-          s_name = str(student.get("name", "Student")).strip()
-          s_roll = str(student.get("roll_no", idx + 101)).strip()
-          s_email = str(student.get("email") or "").strip()
+        s_name = str(student.get("name", "Student")).strip()
+        s_roll = str(student.get("roll_no", idx + 101)).strip()
+        s_email = str(student.get("email") or "").strip()
 
-          if not s_email or "@" not in s_email:
-            sent_fail += 1
-            class_fail += 1
-            errors.append(
-                f"[{class_name}] {s_name} (Roll {s_roll}): missing or invalid"
-                " email"
-            )
-            continue
+        if not s_email or "@" not in s_email:
+          sent_fail += 1
+          stat_bucket["fail"] += 1
+          errors.append(
+              f"[{class_name}] {s_name} (Roll {s_roll}): missing or invalid"
+              " email"
+          )
+          continue
 
-          replacements = {
-              "name": s_name,
-              "class_name": class_name,
-              "roll_no": s_roll,
-              "date": today_str,
-          }
-          personalized_subj = str(notice_subject)
-          personalized_body = str(notice_body)
-          for k, v in replacements.items():
-            personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
-            personalized_body = personalized_body.replace(f"{{{k}}}", v)
+        replacements = {
+            "name": s_name,
+            "class_name": class_name,
+            "roll_no": s_roll,
+            "date": today_str,
+        }
+        personalized_subj = str(notice_subject)
+        personalized_body = str(notice_body)
+        for k, v in replacements.items():
+          personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
+          personalized_body = personalized_body.replace(f"{{{k}}}", v)
 
-          try:
-            msg = EmailMessage()
-            msg["Subject"] = personalized_subj
-            msg["From"] = sender_email
-            msg["To"] = s_email
-            msg.set_content(personalized_body)
-            smtp.send_message(msg)
-            sent_ok += 1
-            class_ok += 1
-          except Exception as exc:
-            sent_fail += 1
-            class_fail += 1
-            errors.append(f"[{class_name}] {s_name} ({s_email}): {exc}")
+        try:
+          msg = EmailMessage()
+          msg["Subject"] = personalized_subj
+          msg["From"] = sender_email
+          msg["To"] = s_email
+          msg.set_content(personalized_body)
+          smtp.send_message(msg)
+          sent_ok += 1
+          stat_bucket["ok"] += 1
+          stat_bucket["names"].append(f"{s_name} ({s_email})")
+        except Exception as exc:
+          sent_fail += 1
+          stat_bucket["fail"] += 1
+          errors.append(f"[{class_name}] {s_name} ({s_email}): {exc}")
 
+      for cname, st_info in per_class_stats.items():
+        recip_preview = ", ".join(st_info["names"][:5])
+        if len(st_info["names"]) > 5:
+          recip_preview += f" (+{len(st_info['names']) - 5} more)"
         st.session_state.dispatch_history.insert(
             0,
             {
                 "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "class_name": class_name,
+                "mail_type": "Personal Notification",
+                "class_name": cname,
                 "date": today_str,
-                "trigger": f"Class Notice: {str(notice_subject).strip()[:40]}",
-                "cutoff": f"{class_obj.get('threshold', 75)}%",
-                "sent": int(class_ok),
-                "failed": int(class_fail),
-                "recipients": f"Class Notice to {class_name}",
+                "trigger": f"{trigger_label}: {str(notice_subject).strip()[:36]}",
+                "cutoff": f"{st_info['threshold']}%",
+                "sent": int(st_info["ok"]),
+                "failed": int(st_info["fail"]),
+                "recipients": recip_preview if recip_preview else "None",
             },
         )
   except Exception as smtp_exc:
-    total_students = sum(
-        len(c.get("students") or [])
-        for c in target_classes
-        if isinstance(c, dict)
-    )
-    return 0, total_students, [f"Gmail SMTP connection failed: {smtp_exc}"]
+    return 0, len(target_pairs), [f"Gmail SMTP connection failed: {smtp_exc}"]
 
   save_persistent_data()
   return sent_ok, sent_fail, errors
@@ -1375,7 +1394,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 # PAGE CONFIG & PROFESSIONAL STUDIO STYLING
 # ==========================================
 st.set_page_config(
-    page_title="AttendFlow • Class Teacher Mail & Alert Studio",
+    page_title="AttendFlow • Class Teacher Workload & Mail Studio",
     page_icon="🌿",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1534,42 +1553,49 @@ st.markdown(
         color: #ffffff;
     }
 
-    .module-row {
+    .module-row-compact {
         display: flex;
-        align-items: flex-start;
-        gap: 1.15rem;
+        align-items: center;
+        gap: 1.05rem;
     }
     .module-step-box {
-        min-width: 54px;
-        height: 54px;
-        border-radius: 14px;
+        min-width: 48px;
+        height: 48px;
+        border-radius: 13px;
         background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 100%);
         border: 1px solid #99f6e4;
         color: #065f46;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 1.15rem;
+        font-size: 1.08rem;
         font-weight: 800;
-        margin-top: 0.12rem;
     }
     .module-tag {
-        font-size: 0.73rem;
+        font-size: 0.72rem;
         font-weight: 700;
         letter-spacing: 0.08em;
         color: #0d9488;
         text-transform: uppercase;
     }
-    .module-title {
-        margin: 0.12rem 0 0.22rem 0;
+    .module-title-only {
+        margin: 0.1rem 0 0 0;
         font-size: 1.18rem;
         font-weight: 700;
         color: #0f172a;
     }
-    .module-summary {
-        margin: 0 0 0.55rem 0;
-        font-size: 0.91rem;
-        color: #475569;
+    .slot-guide-box {
+        background: #f0fdfa;
+        border: 1px solid #ccfbf1;
+        border-radius: 14px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 1rem;
+    }
+    .slot-guide-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #065f46;
+        margin: 0 0 0.35rem 0;
     }
     .module-points {
         margin: 0;
@@ -1599,10 +1625,6 @@ st.markdown(
         .studio-title {
             font-size: 1.32rem;
         }
-        .module-row {
-            flex-direction: column;
-            gap: 0.65rem;
-        }
     }
     </style>
     """,
@@ -1631,13 +1653,13 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">🌿 AttendFlow • Class Teacher Workload Studio</div>
-            <h1 class="login-hero-title">Low Attendance Alerts &amp; Separate Class Mails</h1>
+            <div class="login-pill">🌿 AttendFlow • Class Teacher Studio</div>
+            <h1 class="login-hero-title">Attendance Alerts, Personal Mails &amp; Defaulter Tracking</h1>
             <p class="login-hero-sub">
                 Built to reduce class teacher workload: drop marked attendance
-                files in boxes, automatically calculate overall attendance %,
-                send low-attendance notifications, and send separate class
-                mails.
+                files in boxes, auto-calculate overall attendance %, send
+                attendance alerts &amp; personal emails, review defaulters,
+                and trace every sent email.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -1645,12 +1667,12 @@ if not st.session_state.logged_in:
                     Save your 16-character Gmail App Password on first setup; sign in next time using only your Gmail and portal password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📊 Marked Attendance Boxes → Auto % &amp; Alerts</strong>
-                    Add marked attendance files in boxes to automatically calculate overall attendance % and email low-attendance students.
+                    <strong>📦 Dedicated Teacher Slots</strong>
+                    01 Send Attendance Alert • 02 Personal Notification Send Email • 03 Defaulter List • 04 Trace Emails • 05 Adding Student Info.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📧 Separate &amp; All-Class Mails</strong>
-                    Send separate notices to one class or email all classes at once in one click.
+                    <strong>📊 Zero Manual % Editing</strong>
+                    Drop marked attendance sheets (P/A or days) and let AttendFlow compute overall % and match student emails automatically.
                 </div>
             </div>
             <div style="margin-top: 1.35rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -1951,7 +1973,7 @@ defaulters_df = (
 )
 
 # ==========================================
-# PAGE 2: SLOTS HUB
+# PAGE 2: MAIN HUB (RELATED TITLES ONLY — SLOT INFO INSIDE EACH SLOT)
 # ==========================================
 if st.session_state.current_view == "hub":
   st.markdown(
@@ -1959,8 +1981,8 @@ if st.session_state.current_view == "hub":
       <div class="studio-banner">
           <div class="studio-banner-row">
               <div>
-                  <div class="studio-brand">AttendFlow • Class Teacher Mail &amp; Alert Hub • {active_cls['name']}</div>
-                  <h1 class="studio-title">Class Management Slots</h1>
+                  <div class="studio-brand">AttendFlow • Class Teacher Hub • {active_cls['name']}</div>
+                  <h1 class="studio-title">Workspace Slots</h1>
                   <p class="studio-sub">Signed in as <strong>{st.session_state.teacher_email}</strong> • Active Class: <strong>{active_cls['name']}</strong> ({len(st.session_state.classes)} total classes)</p>
               </div>
               <span class="studio-badge">Alert Limit: &lt; {class_threshold}%</span>
@@ -1979,11 +2001,7 @@ if st.session_state.current_view == "hub":
   with st.container(border=True):
     tc1, tc2, tc3 = st.columns([2.4, 0.95, 0.95], vertical_alignment="center")
     with tc1:
-      st.caption(
-          "Drop marked attendance files in **Slot 02** to auto-calculate"
-          " overall %, review/email low-attendance students in **Slot 01**, or"
-          " send separate class notices in **Slot 04**."
-      )
+      st.caption("Open any slot below.")
     with tc2:
       if st.button(
           "🔄 Clear %",
@@ -2005,36 +2023,31 @@ if st.session_state.current_view == "hub":
     st.success(str(st.session_state.last_banner_msg))
 
   st.write("")
+  total_emails_sent = sum(
+      int(item.get("sent", 0) or 0)
+      for item in st.session_state.dispatch_history
+      if isinstance(item, dict)
+  )
   m1, m2, m3, m4 = st.columns(4)
   m1.metric("Active Class", active_cls["name"])
   m2.metric("Class Students", len(summary_df))
-  m3.metric(f"Low Attendance (< {class_threshold}%)", len(defaulters_df))
-  m4.metric(
-      "Calculated % Count",
-      int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0,
-  )
+  m3.metric(f"Defaulters (< {class_threshold}%)", len(defaulters_df))
+  m4.metric("Total Emails Traced", total_emails_sent)
 
   st.divider()
-  st.subheader(f"Workspace Slots for {active_cls['name']}")
-  st.caption(
-      "Open any slot below to manage low-attendance alerts, marked attendance"
-      " upload boxes, automation, or separate class mails."
-  )
+  st.subheader(f"Slots — {active_cls['name']}")
 
   for slot in SLOTS_CONFIG:
     with st.container(border=True):
       c_left, c_right = st.columns([3.5, 1.0], vertical_alignment="center")
       with c_left:
-        points_html = "".join(f"<li>{pt}</li>" for pt in slot["points"])
         st.markdown(
             f"""
-            <div class="module-row">
+            <div class="module-row-compact">
                 <div class="module-step-box">{slot['step']}</div>
                 <div>
                     <div class="module-tag">{slot['tag']}</div>
-                    <h3 class="module-title">{slot['title']}</h3>
-                    <p class="module-summary">{slot['summary']}</p>
-                    <ul class="module-points">{points_html}</ul>
+                    <h3 class="module-title-only">{slot['title']}</h3>
                 </div>
             </div>
             """,
@@ -2053,7 +2066,7 @@ if st.session_state.current_view == "hub":
   st.stop()
 
 # ==========================================
-# PAGE 3: SUB-PAGES FOR EACH SLOT
+# PAGE 3: SUB-PAGES FOR EACH SLOT (SLOT INFO SHOWN INSIDE)
 # ==========================================
 active_slot_meta = next(
     (s for s in SLOTS_CONFIG if s["id"] == st.session_state.current_view),
@@ -2067,7 +2080,6 @@ st.markdown(
             <div>
                 <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']}</div>
                 <h1 class="studio-title">{active_slot_meta['title']}</h1>
-                <p class="studio-sub">{active_slot_meta['summary']}</p>
             </div>
             <span class="studio-badge">{active_cls['name']} • Limit &lt; {class_threshold}%</span>
         </div>
@@ -2076,7 +2088,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-nav_cols = st.columns([1.25, 0.85, 0.85, 0.85, 0.85, 0.95, 0.85], gap="small")
+nav_cols = st.columns(
+    [1.15, 0.8, 0.8, 0.8, 0.8, 0.8, 0.85, 0.85], gap="small"
+)
 with nav_cols[0]:
   if st.button(
       "⬅️ All Slots",
@@ -2098,7 +2112,7 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
       st.session_state.current_view = slot_item["id"]
       st.rerun()
 
-with nav_cols[5]:
+with nav_cols[6]:
   if st.button(
       "🔄 Clear %",
       key="sp_clear_pct_btn",
@@ -2107,7 +2121,7 @@ with nav_cols[5]:
     clear_active_class_percentages()
     st.rerun()
 
-with nav_cols[6]:
+with nav_cols[7]:
   if st.button(
       "🚪 Logout",
       key="sp_logout_btn",
@@ -2124,6 +2138,18 @@ render_class_bar(
     key_prefix=f"sp_{active_cls['id']}_{st.session_state.current_view}",
 )
 
+slot_points_html = "".join(f"<li>{pt}</li>" for pt in active_slot_meta["points"])
+st.markdown(
+    f"""
+    <div class="slot-guide-box">
+        <div class="slot-guide-title">ℹ️ About Slot {active_slot_meta['step']}: {active_slot_meta['title']}</div>
+        <p style="margin: 0 0 0.45rem 0; color: #334155; font-size: 0.9rem;">{active_slot_meta['summary']}</p>
+        <ul class="module-points">{slot_points_html}</ul>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
 if st.session_state.last_banner_msg:
   st.success(str(st.session_state.last_banner_msg))
 
@@ -2132,15 +2158,390 @@ st.write("")
 class_students = active_cls.get("students", [])
 
 # ------------------------------------------
-# SLOT 01: LOW ATTENDANCE LIST & ALERTS
+# SLOT 01: SEND ATTENDANCE ALERT
 # ------------------------------------------
 if st.session_state.current_view == "slot_1":
+  col_box, col_tpl = st.columns([1.2, 1.15], gap="large")
+
+  with col_box:
+    with st.container(border=True):
+      st.subheader("📦 Marked Attendance Upload Boxes")
+      st.caption(
+          f"Add marked attendance files (.csv or .xlsx) for"
+          f" **{active_cls['name']}**. Emails are matched automatically from"
+          " **Slot 05 (Adding Student Info)**."
+      )
+
+      marked_batch_files = st.file_uploader(
+          "Marked Attendance Box A (Lectures / Primary Sheet)",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"marked_att_box_a_{active_cls['id']}",
+      )
+      marked_extra_files = st.file_uploader(
+          "Marked Attendance Box B (Labs / Extra Subject Sheets)",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"marked_att_box_b_{active_cls['id']}",
+      )
+
+      send_on_calc_chk = st.checkbox(
+          "Automatically send low-attendance alert emails after calculating"
+          " overall %",
+          value=bool(st.session_state.auto_send_on_upload),
+          key=f"send_on_calc_checkbox_{active_cls['id']}",
+      )
+      if send_on_calc_chk != st.session_state.auto_send_on_upload:
+        st.session_state.auto_send_on_upload = send_on_calc_chk
+        save_persistent_data()
+
+      combined_marked_files = list(marked_batch_files or []) + list(
+          marked_extra_files or []
+      )
+
+      if st.button(
+          f"📊 Calculate Overall % & Send Attendance Alerts ({len(combined_marked_files)}"
+          " File(s))",
+          type="primary",
+          key=f"calc_marked_att_btn_{active_cls['id']}",
+          disabled=(len(combined_marked_files) == 0),
+          use_container_width=True,
+      ):
+        files_ok, studs_ok, parse_errs = calculate_overall_from_files(
+            active_cls, combined_marked_files
+        )
+        for err_item in parse_errs:
+          st.warning(err_item)
+
+        if studs_ok > 0:
+          save_persistent_data()
+          new_summary = compute_student_summary(
+              active_cls.get("students", []),
+              threshold=class_threshold,
+          )
+          new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
+
+          if (
+              st.session_state.auto_send_on_upload
+              and not new_defaulters.empty
+          ):
+            with st.spinner(
+                "Overall % calculated — sending attendance alert emails..."
+            ):
+              ok, fail = dispatch_defaulter_emails(
+                  new_defaulters,
+                  trigger_label="Auto After Marked Attendance Upload",
+                  class_obj=active_cls,
+              )
+            st.session_state.last_banner_msg = (
+                f"[{active_cls['name']}] Calculated overall attendance from"
+                f" {files_ok} file(s) for {studs_ok} student(s) • Sent {ok}"
+                f" attendance alert email(s) ({fail} failed)."
+            )
+          else:
+            st.session_state.last_banner_msg = (
+                f"[{active_cls['name']}] Calculated overall attendance from"
+                f" {files_ok} file(s) for {studs_ok} student(s)."
+            )
+          save_persistent_data()
+          st.rerun()
+        elif not parse_errs:
+          st.warning("No valid attendance rows found in the uploaded files.")
+
+    with st.container(border=True):
+      st.subheader(f"Calculated Overall Attendance — {active_cls['name']}")
+      st.caption(
+          "Read-only preview of calculated overall % for all students in this"
+          " class."
+      )
+      if not summary_df.empty:
+        st.dataframe(
+            summary_df[
+                ["roll_no", "name", "email", "attendance", "shortfall", "status"]
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "roll_no": "Roll No",
+                "name": "Student Name",
+                "email": "Email ID",
+                "attendance": st.column_config.NumberColumn(
+                    "Overall %", format="%.1f%%"
+                ),
+                "shortfall": st.column_config.NumberColumn(
+                    "Shortfall %", format="%.1f%%"
+                ),
+                "status": "Status",
+            },
+        )
+      else:
+        st.info(
+            "No students in this class yet. Add student info in **Slot 05**."
+        )
+
+  with col_tpl:
+    with st.container(border=True):
+      st.subheader("✉️ Attendance Alert Email Template & Manual Send")
+      st.caption(
+          "Placeholders supported: `{name}`, `{class_name}`, `{attendance}`,"
+          " `{threshold}`, `{date}`."
+      )
+
+      subj_in = st.text_input(
+          "Attendance Alert Subject",
+          value=st.session_state.subject_template,
+          key="tpl_subject_input_slot1",
+      )
+      body_in = st.text_area(
+          "Attendance Alert Message",
+          value=st.session_state.body_template,
+          height=175,
+          key="tpl_body_input_slot1",
+      )
+
+      b1, b2 = st.columns(2)
+      with b1:
+        if st.button(
+            "💾 Save Alert Template",
+            key="save_tpl_btn_slot1",
+            use_container_width=True,
+        ):
+          st.session_state.subject_template = subj_in
+          st.session_state.body_template = body_in
+          save_persistent_data()
+          st.success("Attendance alert template saved!")
+
+      with b2:
+        if st.button(
+            f"📧 Send Alert to {len(defaulters_df)} Defaulter(s) Now",
+            type="primary",
+            key=f"manual_send_slot1_btn_{active_cls['id']}",
+            disabled=defaulters_df.empty,
+            use_container_width=True,
+        ):
+          st.session_state.subject_template = subj_in
+          st.session_state.body_template = body_in
+          with st.spinner("Sending attendance alert emails..."):
+            ok, fail = dispatch_defaulter_emails(
+                defaulters_df,
+                trigger_label="Manual Attendance Alert Send",
+                class_obj=active_cls,
+            )
+          st.success(f"Sent {ok} attendance alert email(s), {fail} failed.")
+
+# ------------------------------------------
+# SLOT 02: PERSONAL NOTIFICATION SEND EMAIL
+# ------------------------------------------
+elif st.session_state.current_view == "slot_2":
+  classes_map: dict[str, dict] = st.session_state.classes
+  all_class_ids = list(classes_map.keys())
+
   with st.container(border=True):
-    st.subheader(f"Low Attendance List — {active_cls['name']}")
+    st.subheader("Personal Notification Send Email")
     st.caption(
-        f"Students in {active_cls['name']} below {class_threshold}%"
-        " attendance limit (based on overall attendance calculated from marked"
-        " attendance files)."
+        "Send a personal email to **selected individual student(s)**, a"
+        " **separate class**, or **all classes at once**. Placeholders:"
+        " `{name}`, `{class_name}`, `{roll_no}`, `{date}`."
+    )
+
+    recipient_scope = st.radio(
+        "Select Recipient Scope",
+        options=[
+            "Individual Student(s) in Active Class",
+            "Separate Class(es) / All Classes",
+        ],
+        horizontal=True,
+        key="slot2_recipient_scope",
+    )
+
+    target_pairs: list[tuple[dict, dict]] = []
+    scope_label = ""
+
+    if recipient_scope == "Individual Student(s) in Active Class":
+      stud_list = [
+          s
+          for s in (active_cls.get("students") or [])
+          if isinstance(s, dict)
+      ]
+      if not stud_list:
+        st.warning(
+            f"No students in **{active_cls['name']}**. Add students in **Slot"
+            " 05** first."
+        )
+      else:
+        stud_indices = list(range(len(stud_list)))
+        selected_indices = st.multiselect(
+            f"Choose Student(s) from {active_cls['name']}",
+            options=stud_indices,
+            default=[0] if stud_indices else [],
+            format_func=lambda i: (
+                f"Roll {stud_list[i].get('roll_no', i + 101)} •"
+                f" {stud_list[i].get('name', 'Student')}"
+                f" ({stud_list[i].get('email', 'No email')})"
+            ),
+            key=f"slot2_indiv_students_{active_cls['id']}",
+        )
+        target_pairs = [(active_cls, stud_list[i]) for i in selected_indices]
+        scope_label = f"Personal Mail ({len(target_pairs)} student(s))"
+    else:
+      notice_sel_key = "slot2_selected_class_ids"
+      if notice_sel_key not in st.session_state:
+        st.session_state[notice_sel_key] = [active_cls["id"]]
+      else:
+        filtered_ids = [
+            cid
+            for cid in st.session_state[notice_sel_key]
+            if cid in classes_map
+        ]
+        if filtered_ids != st.session_state[notice_sel_key]:
+          st.session_state[notice_sel_key] = filtered_ids
+        if not st.session_state[notice_sel_key] and all_class_ids:
+          st.session_state[notice_sel_key] = [active_cls["id"]]
+
+      def _select_all_classes_slot2() -> None:
+        st.session_state[notice_sel_key] = list(st.session_state.classes.keys())
+
+      def _select_active_class_slot2() -> None:
+        st.session_state[notice_sel_key] = [st.session_state.active_class_id]
+
+      sc_col1, sc_col2, sc_col3 = st.columns(
+          [2.4, 1.0, 1.0], vertical_alignment="bottom"
+      )
+      with sc_col1:
+        chosen_class_ids = st.multiselect(
+            "Target Class(es)",
+            options=all_class_ids,
+            format_func=lambda cid: (
+                f"{classes_map[cid]['name']}"
+                f" ({len(classes_map[cid].get('students') or [])} students)"
+            ),
+            key=notice_sel_key,
+        )
+      with sc_col2:
+        st.button(
+            "☑️ Select All Classes",
+            key="slot2_select_all_btn",
+            on_click=_select_all_classes_slot2,
+            use_container_width=True,
+        )
+      with sc_col3:
+        st.button(
+            "🎯 Active Class Only",
+            key="slot2_active_only_btn",
+            on_click=_select_active_class_slot2,
+            use_container_width=True,
+        )
+
+      selected_class_objs = [
+          classes_map[cid] for cid in chosen_class_ids if cid in classes_map
+      ]
+      for c_obj in selected_class_objs:
+        for st_item in c_obj.get("students") or []:
+          if isinstance(st_item, dict):
+            target_pairs.append((c_obj, st_item))
+
+      scope_label = (
+          "All-Class Notice"
+          if len(selected_class_objs) > 1
+          else "Class Notice"
+      )
+
+    valid_pairs = [
+        (c, s)
+        for (c, s) in target_pairs
+        if "@" in str(s.get("email") or "").strip()
+    ]
+
+    st.info(
+        f"Selected Recipients: **{len(target_pairs)}** • Valid Email"
+        f" Addresses: **{len(valid_pairs)}**"
+    )
+
+    with st.expander("Preview Selected Recipients", expanded=False):
+      if target_pairs:
+        preview_rows = []
+        for idx, (c, s) in enumerate(target_pairs):
+          preview_rows.append({
+              "Class": c["name"],
+              "Roll No": str(s.get("roll_no", idx + 101)).strip(),
+              "Name": str(s.get("name", "Student")).strip(),
+              "Email": str(s.get("email") or "").strip(),
+          })
+        st.dataframe(
+            pd.DataFrame(preview_rows),
+            use_container_width=True,
+            hide_index=True,
+        )
+      else:
+        st.warning("No recipients selected yet.")
+
+    default_subj = (
+        f"Personal Notice from Class Teacher ({date.today()})"
+        if recipient_scope == "Individual Student(s) in Active Class"
+        else f"Class Notice for {active_cls['name']} ({date.today()})"
+    )
+    default_body = (
+        "Dear {name} / Parent,\n\n"
+        "This is a personal message regarding {class_name} (Roll No:"
+        " {roll_no}):\n\n"
+        "[Write your personal message here]\n\n"
+        "Regards,\nClass Teacher"
+    )
+
+    notice_subject = st.text_input(
+        "Email Subject (Editable)",
+        value=default_subj,
+        key="slot2_notice_subject_input",
+    )
+    notice_body = st.text_area(
+        "Email Message (Editable)",
+        value=default_body,
+        height=180,
+        key="slot2_notice_body_input",
+    )
+
+    if st.button(
+        f"📨 Send Personal Notification ({len(valid_pairs)} recipient(s))",
+        type="primary",
+        key="slot2_send_personal_btn",
+        disabled=(len(valid_pairs) == 0),
+        use_container_width=True,
+    ):
+      if not notice_subject.strip() or not notice_body.strip():
+        st.warning("Please enter both an email subject and message.")
+      else:
+        with st.spinner(
+            f"Sending personal notification to {len(valid_pairs)}"
+            " recipient(s)..."
+        ):
+          ok, fail, errs = send_personal_notification_emails(
+              notice_subject=notice_subject.strip(),
+              notice_body=notice_body.strip(),
+              target_pairs=target_pairs,
+              trigger_label=scope_label,
+          )
+        if ok > 0:
+          st.success(
+              f"Sent personal notification to {ok} recipient(s) ({fail}"
+              " skipped/failed)."
+          )
+        else:
+          st.error(
+              f"Could not send email ({fail} failed). Check your Gmail App"
+              " Password and student emails."
+          )
+        for err_msg in errs[:8]:
+          st.warning(err_msg)
+
+# ------------------------------------------
+# SLOT 03: DEFAULTER LIST
+# ------------------------------------------
+elif st.session_state.current_view == "slot_3":
+  with st.container(border=True):
+    st.subheader(f"Defaulter List — {active_cls['name']}")
+    st.caption(
+        f"Students in {active_cls['name']} strictly below {class_threshold}%"
+        " overall attendance."
     )
 
     calc_count = (
@@ -2149,13 +2550,13 @@ if st.session_state.current_view == "slot_1":
     if summary_df.empty or calc_count == 0:
       st.info(
           f"No marked attendance calculated for **{active_cls['name']}**"
-          " yet. Add marked attendance files in **Slot 02** to automatically"
-          " calculate overall attendance %."
+          " yet. Upload marked attendance files in **Slot 01 (Send Attendance"
+          " Alert)** first."
       )
     elif defaulters_df.empty:
       st.success(
-          f"Zero low-attendance students in {active_cls['name']}! All"
-          f" students meet or exceed {class_threshold}% overall attendance."
+          f"Zero defaulters in {active_cls['name']}! All students meet or"
+          f" exceed {class_threshold}% overall attendance."
       )
     else:
       st.dataframe(
@@ -2186,14 +2587,14 @@ if st.session_state.current_view == "slot_1":
       d_col1, d_col2 = st.columns(2)
       with d_col1:
         st.download_button(
-            "⬇️ Download Low Attendance List (CSV)",
+            "⬇️ Download Defaulter List (CSV)",
             data=defaulters_df[
                 ["roll_no", "name", "email", "attendance", "shortfall", "status"]
             ]
             .to_csv(index=False)
             .encode("utf-8"),
             file_name=(
-                f"low_attendance_{active_cls['id']}_{date.today()}.csv"
+                f"defaulter_list_{active_cls['id']}_{date.today()}.csv"
             ),
             mime="text/csv",
             key=f"download_defaulters_csv_btn_{active_cls['id']}",
@@ -2201,24 +2602,142 @@ if st.session_state.current_view == "slot_1":
         )
       with d_col2:
         if st.button(
-            f"📧 Send Alert Emails to All {len(defaulters_df)} Low-Attendance Student(s)",
+            f"📧 Send Alert Emails to All {len(defaulters_df)} Defaulter(s)",
             type="primary",
-            key=f"send_defaulters_slot1_btn_{active_cls['id']}",
+            key=f"send_defaulters_slot3_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          with st.spinner("Sending low-attendance alert emails..."):
+          with st.spinner("Sending defaulter alert emails..."):
             ok, fail = dispatch_defaulter_emails(
                 defaulters_df,
-                trigger_label="Manual Low Attendance Alert",
+                trigger_label="Defaulter List Direct Alert",
                 class_obj=active_cls,
             )
           st.success(f"Sent {ok} email(s), {fail} failed.")
 
 # ------------------------------------------
-# SLOT 02: STUDENT INFO & MARKED ATTENDANCE UPLOAD BOXES
+# SLOT 04: TRACE EMAILS
 # ------------------------------------------
-elif st.session_state.current_view == "slot_2":
-  left_s, right_s = st.columns([1.18, 1.27], gap="large")
+elif st.session_state.current_view == "slot_4":
+  history_list = [
+      h for h in st.session_state.dispatch_history if isinstance(h, dict)
+  ]
+
+  with st.container(border=True):
+    st.subheader("Trace Emails — Delivery Log & Audit")
+
+    if not history_list:
+      st.info(
+          "No emails have been sent yet. Dispatches from **Slot 01 (Send"
+          " Attendance Alert)**, **Slot 02 (Personal Notification Send Email)**,"
+          " and **Slot 03 (Defaulter List)** will appear here automatically."
+      )
+    else:
+      hist_df = pd.DataFrame(history_list)
+      if "mail_type" not in hist_df.columns:
+        hist_df["mail_type"] = "Attendance Alert"
+
+      total_sent = int(hist_df["sent"].fillna(0).sum())
+      total_failed = int(hist_df["failed"].fillna(0).sum())
+      alert_dispatches = int(
+          (hist_df["mail_type"] == "Attendance Alert").sum()
+      )
+      personal_dispatches = int(
+          (hist_df["mail_type"] == "Personal Notification").sum()
+      )
+
+      t1, t2, t3, t4 = st.columns(4)
+      t1.metric("Total Emails Delivered", total_sent)
+      t2.metric("Failed / Skipped", total_failed)
+      t3.metric("Attendance Alert Batches", alert_dispatches)
+      t4.metric("Personal Notification Batches", personal_dispatches)
+
+      st.divider()
+      f1, f2 = st.columns(2)
+      with f1:
+        class_options = ["All Classes"] + sorted(
+            hist_df["class_name"].dropna().astype(str).unique().tolist()
+        )
+        sel_class_filter = st.selectbox(
+            "Filter by Class",
+            options=class_options,
+            key="trace_class_filter",
+        )
+      with f2:
+        type_options = ["All Mail Types"] + sorted(
+            hist_df["mail_type"].dropna().astype(str).unique().tolist()
+        )
+        sel_type_filter = st.selectbox(
+            "Filter by Mail Type",
+            options=type_options,
+            key="trace_type_filter",
+        )
+
+      filtered_hist = hist_df.copy()
+      if sel_class_filter != "All Classes":
+        filtered_hist = filtered_hist[
+            filtered_hist["class_name"] == sel_class_filter
+        ]
+      if sel_type_filter != "All Mail Types":
+        filtered_hist = filtered_hist[
+            filtered_hist["mail_type"] == sel_type_filter
+        ]
+
+      display_cols = [
+          c
+          for c in [
+              "timestamp",
+              "mail_type",
+              "class_name",
+              "trigger",
+              "cutoff",
+              "sent",
+              "failed",
+              "recipients",
+          ]
+          if c in filtered_hist.columns
+      ]
+      st.dataframe(
+          filtered_hist[display_cols],
+          use_container_width=True,
+          hide_index=True,
+          column_config={
+              "timestamp": "Timestamp",
+              "mail_type": "Mail Type",
+              "class_name": "Class",
+              "trigger": "Action / Subject",
+              "cutoff": "Limit %",
+              "sent": "Sent",
+              "failed": "Failed",
+              "recipients": "Recipients",
+          },
+      )
+
+      ex_col1, ex_col2 = st.columns([1.5, 1.0])
+      with ex_col1:
+        st.download_button(
+            "⬇️ Download Email Trace Log (CSV)",
+            data=filtered_hist[display_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"trace_emails_log_{date.today()}.csv",
+            mime="text/csv",
+            key="download_trace_emails_csv_btn",
+            use_container_width=True,
+        )
+      with ex_col2:
+        if st.button(
+            "🗑️ Clear Trace History",
+            key="clear_trace_history_btn",
+            use_container_width=True,
+        ):
+          st.session_state.dispatch_history = []
+          save_persistent_data()
+          st.rerun()
+
+# ------------------------------------------
+# SLOT 05: ADDING STUDENT INFO
+# ------------------------------------------
+elif st.session_state.current_view == "slot_5":
+  left_s, right_s = st.columns([1.15, 1.3], gap="large")
   with left_s:
     with st.container(border=True):
       st.subheader(f"Add Student to {active_cls['name']}")
@@ -2248,20 +2767,19 @@ elif st.session_state.current_view == "slot_2":
             st.success(f"Added {f_name.strip()} to {active_cls['name']}.")
             st.rerun()
 
-    # BOX 1: STUDENT INFO UPLOADER
     with st.container(border=True):
-      st.subheader("📦 Box 1: Student Info Uploader")
+      st.subheader("📥 Bulk Upload Student Info (.csv / .xlsx)")
       st.caption(
-          f"Upload a .csv or .xlsx file for **{active_cls['name']}** with"
-          " columns: name, email, optional roll_no."
+          f"Upload a spreadsheet for **{active_cls['name']}** with columns:"
+          " `name`, `email`, and optional `roll_no`."
       )
       info_file = st.file_uploader(
-          "Drop Student Info File (.csv or .xlsx)",
+          "Upload Student Info File (.csv or .xlsx)",
           type=["csv", "xlsx"],
           key=f"student_info_uploader_{active_cls['id']}",
       )
       info_mode = st.radio(
-          "Student Info Import Mode",
+          "Import Mode",
           options=["Replace Class Roster", "Merge / Update by Roll No"],
           horizontal=True,
           key=f"info_import_mode_{active_cls['id']}",
@@ -2349,99 +2867,12 @@ elif st.session_state.current_view == "slot_2":
           except Exception as e:
             st.error(f"Student Info import failed: {e}")
 
-    # BOX 2: MARKED ATTENDANCE UPLOAD BOXES (MULTI-FILE + SECONDARY BOX)
-    with st.container(border=True):
-      st.subheader("📦 Box 2: Marked Attendance Upload Boxes")
-      st.caption(
-          f"Drop one or more marked attendance files (.csv / .xlsx) for"
-          f" **{active_cls['name']}**. Supports lecture/day columns"
-          " (`P`/`A`, `Present`/`Absent`, `1`/`0`), `present_days`/`total_days`,"
-          " or `attendance` %."
-      )
-
-      marked_batch_files = st.file_uploader(
-          "Marked Attendance Box A (Add One or More Files)",
-          type=["csv", "xlsx"],
-          accept_multiple_files=True,
-          key=f"marked_att_box_a_{active_cls['id']}",
-      )
-      marked_extra_files = st.file_uploader(
-          "Marked Attendance Box B (Optional Extra Batch / Subject Files)",
-          type=["csv", "xlsx"],
-          accept_multiple_files=True,
-          key=f"marked_att_box_b_{active_cls['id']}",
-      )
-
-      send_on_calc_chk = st.checkbox(
-          "Automatically calculate overall % and send low-attendance alert"
-          " emails",
-          value=bool(st.session_state.auto_send_on_upload),
-          key=f"send_on_calc_checkbox_{active_cls['id']}",
-      )
-      if send_on_calc_chk != st.session_state.auto_send_on_upload:
-        st.session_state.auto_send_on_upload = send_on_calc_chk
-        save_persistent_data()
-
-      combined_marked_files = list(marked_batch_files or []) + list(
-          marked_extra_files or []
-      )
-
-      if st.button(
-          f"📊 Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
-          " File(s))",
-          type="primary",
-          key=f"calc_marked_att_btn_{active_cls['id']}",
-          disabled=(len(combined_marked_files) == 0),
-          use_container_width=True,
-      ):
-        files_ok, studs_ok, parse_errs = calculate_overall_from_files(
-            active_cls, combined_marked_files
-        )
-        for err_item in parse_errs:
-          st.warning(err_item)
-
-        if studs_ok > 0:
-          save_persistent_data()
-          new_summary = compute_student_summary(
-              active_cls.get("students", []),
-              threshold=class_threshold,
-          )
-          new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
-
-          if (
-              st.session_state.auto_send_on_upload
-              and not new_defaulters.empty
-          ):
-            with st.spinner(
-                "Overall % calculated — sending low-attendance emails..."
-            ):
-              ok, fail = dispatch_defaulter_emails(
-                  new_defaulters,
-                  trigger_label="Auto After Marked Attendance Calculation",
-                  class_obj=active_cls,
-              )
-            st.session_state.last_banner_msg = (
-                f"[{active_cls['name']}] Calculated overall attendance from"
-                f" {files_ok} file(s) for {studs_ok} student(s) • Sent {ok}"
-                f" low-attendance email(s) ({fail} failed)."
-            )
-          else:
-            st.session_state.last_banner_msg = (
-                f"[{active_cls['name']}] Calculated overall attendance from"
-                f" {files_ok} file(s) for {studs_ok} student(s)."
-            )
-          save_persistent_data()
-          st.rerun()
-        elif not parse_errs:
-          st.warning("No valid attendance rows found in the uploaded files.")
-
   with right_s:
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
       st.caption(
-          "Edit Roll No, Name, or Email ID as needed. Overall Attendance % is"
-          " read-only and calculated automatically from uploaded marked"
-          " attendance files."
+          "Edit Roll No, Name, or Email ID as needed. Overall % is read-only"
+          " and calculated automatically from Slot 01."
       )
       if not summary_df.empty:
         edit_df = summary_df[
@@ -2503,245 +2934,3 @@ elif st.session_state.current_view == "slot_2":
           st.rerun()
       else:
         st.info(f"No students added to {active_cls['name']} yet.")
-
-# ------------------------------------------
-# SLOT 03: AUTO-EMAIL & TEMPLATE SETTINGS
-# ------------------------------------------
-elif st.session_state.current_view == "slot_3":
-  with st.container(border=True):
-    st.subheader("Automation Rules & Low-Attendance Email Template")
-    auto_up = st.toggle(
-        "Automatically send low-attendance alert emails when marked"
-        " attendance files are calculated",
-        value=bool(st.session_state.auto_send_on_upload),
-        key="auto_upload_toggle",
-    )
-    if auto_up != st.session_state.auto_send_on_upload:
-      st.session_state.auto_send_on_upload = auto_up
-      save_persistent_data()
-
-    subj_in = st.text_input(
-        "Low-Attendance Email Subject",
-        value=st.session_state.subject_template,
-        key="tpl_subject_input",
-    )
-    body_in = st.text_area(
-        "Low-Attendance Email Body (placeholders: {name}, {class_name},"
-        " {attendance}, {threshold}, {date})",
-        value=st.session_state.body_template,
-        height=135,
-        key="tpl_body_input",
-    )
-
-    c_t1, c_t2 = st.columns(2)
-    with c_t1:
-      if st.button(
-          "💾 Save Template Settings",
-          type="primary",
-          key="save_tpl_btn",
-          use_container_width=True,
-      ):
-        st.session_state.subject_template = subj_in
-        st.session_state.body_template = body_in
-        save_persistent_data()
-        st.success("Template saved!")
-    with c_t2:
-      if st.button(
-          f"📧 Send Low-Attendance Emails to {len(defaulters_df)} Student(s) in"
-          f" {active_cls['name']} Now",
-          key=f"manual_send_slot3_btn_{active_cls['id']}",
-          disabled=defaulters_df.empty,
-          use_container_width=True,
-      ):
-        st.session_state.subject_template = subj_in
-        st.session_state.body_template = body_in
-        with st.spinner("Sending low-attendance emails..."):
-          ok, fail = dispatch_defaulter_emails(
-              defaulters_df,
-              trigger_label="Manual Low Attendance Send",
-              class_obj=active_cls,
-          )
-        st.success(f"Sent {ok} email(s), {fail} failed.")
-
-    if st.session_state.dispatch_history:
-      st.divider()
-      st.subheader("Email Dispatch History")
-      st.dataframe(
-          pd.DataFrame(st.session_state.dispatch_history),
-          use_container_width=True,
-          hide_index=True,
-      )
-
-# ------------------------------------------
-# SLOT 04: SEPARATE CLASS & ALL-CLASS NOTICE MAILER
-# ------------------------------------------
-elif st.session_state.current_view == "slot_4":
-  classes_map: dict[str, dict] = st.session_state.classes
-  all_class_ids = list(classes_map.keys())
-  notice_sel_key = "slot4_selected_class_ids"
-
-  if notice_sel_key not in st.session_state:
-    st.session_state[notice_sel_key] = [active_cls["id"]]
-  else:
-    filtered_ids = [
-        cid for cid in st.session_state[notice_sel_key] if cid in classes_map
-    ]
-    if filtered_ids != st.session_state[notice_sel_key]:
-      st.session_state[notice_sel_key] = filtered_ids
-    if not st.session_state[notice_sel_key] and all_class_ids:
-      st.session_state[notice_sel_key] = [active_cls["id"]]
-
-  def _select_all_notice_classes() -> None:
-    st.session_state[notice_sel_key] = list(st.session_state.classes.keys())
-
-  def _select_active_notice_class() -> None:
-    st.session_state[notice_sel_key] = [st.session_state.active_class_id]
-
-  with st.container(border=True):
-    st.subheader("Separate Class or All-Class Notice Mailer")
-    st.caption(
-        "Send a separate notice to one selected class or click **Select All"
-        " Classes** to email all classes at once. Placeholders:"
-        " `{name}`, `{class_name}`, `{roll_no}`, `{date}`."
-    )
-
-    sel_col1, sel_col2, sel_col3 = st.columns(
-        [2.4, 1.0, 1.0], vertical_alignment="bottom"
-    )
-    with sel_col1:
-      chosen_class_ids = st.multiselect(
-          "Target Class(es)",
-          options=all_class_ids,
-          format_func=lambda cid: (
-              f"{classes_map[cid]['name']}"
-              f" ({len(classes_map[cid].get('students') or [])} students)"
-          ),
-          key=notice_sel_key,
-      )
-    with sel_col2:
-      st.button(
-          "☑️ Select All Classes",
-          key="slot4_select_all_btn",
-          on_click=_select_all_notice_classes,
-          use_container_width=True,
-      )
-    with sel_col3:
-      st.button(
-          "🎯 Active Class Only",
-          key="slot4_active_only_btn",
-          on_click=_select_active_notice_class,
-          use_container_width=True,
-      )
-
-    selected_class_objs = [
-        classes_map[cid] for cid in chosen_class_ids if cid in classes_map
-    ]
-    total_target_students = sum(
-        len(c.get("students") or []) for c in selected_class_objs
-    )
-    valid_recipients = [
-        (c, s)
-        for c in selected_class_objs
-        for s in (c.get("students") or [])
-        if isinstance(s, dict) and "@" in str(s.get("email") or "").strip()
-    ]
-
-    target_summary_label = (
-        "All Classes"
-        if len(selected_class_objs) == len(all_class_ids)
-        and len(all_class_ids) > 1
-        else (
-            ", ".join(c["name"] for c in selected_class_objs)
-            if selected_class_objs
-            else "None"
-        )
-    )
-
-    st.info(
-        f"Targets: **{target_summary_label}** • Class(es):"
-        f" **{len(selected_class_objs)}** • Total Students:"
-        f" **{total_target_students}** • Valid Email Recipients:"
-        f" **{len(valid_recipients)}**"
-    )
-
-    with st.expander(
-        "Preview Recipients Across Selected Class(es)", expanded=False
-    ):
-      if valid_recipients or total_target_students > 0:
-        preview_rows = []
-        for c in selected_class_objs:
-          for i, s in enumerate(c.get("students") or []):
-            if not isinstance(s, dict):
-              continue
-            preview_rows.append({
-                "Class": c["name"],
-                "Roll No": str(s.get("roll_no", i + 101)).strip(),
-                "Name": str(s.get("name", "Student")).strip(),
-                "Email": str(s.get("email") or "").strip(),
-            })
-        st.dataframe(
-            pd.DataFrame(preview_rows),
-            use_container_width=True,
-            hide_index=True,
-        )
-      else:
-        st.warning(
-            "No students found in the selected class(es). Add students in Slot"
-            " 02 first."
-        )
-
-    default_subj = (
-        f"Notice for All Classes ({date.today()})"
-        if len(selected_class_objs) > 1
-        else f"Notice for {active_cls['name']} ({date.today()})"
-    )
-    default_body = (
-        "Dear Parent / Student,\n\n"
-        "Here is an important notice for {class_name}:\n\n"
-        "[Write your notice here]\n\n"
-        "Regards,\nClass Teacher"
-    )
-
-    notice_subject = st.text_input(
-        "Notice Subject (Editable)",
-        value=default_subj,
-        key="notice_subject_input_multi",
-    )
-    notice_body = st.text_area(
-        "Notice Message (Editable)",
-        value=default_body,
-        height=180,
-        key="notice_body_input_multi",
-    )
-
-    if st.button(
-        f"📢 Send Notice to {len(selected_class_objs)} Class(es)"
-        f" ({len(valid_recipients)} recipient(s))",
-        type="primary",
-        key="send_class_notice_btn_multi",
-        disabled=(len(selected_class_objs) == 0 or len(valid_recipients) == 0),
-        use_container_width=True,
-    ):
-      if not notice_subject.strip() or not notice_body.strip():
-        st.warning("Please enter both a notice subject and notice message.")
-      else:
-        with st.spinner(
-            f"Sending notice to {len(selected_class_objs)} class(es)..."
-        ):
-          ok, fail, errs = send_class_notice_emails(
-              notice_subject=notice_subject.strip(),
-              notice_body=notice_body.strip(),
-              target_classes=selected_class_objs,
-          )
-        if ok > 0:
-          st.success(
-              f"Sent notice to {ok} recipient(s) across"
-              f" {len(selected_class_objs)} class(es) ({fail} skipped/failed)."
-          )
-        else:
-          st.error(
-              f"Could not send notice ({fail} failed). Check your Gmail App"
-              " Password and student emails."
-          )
-        for err_msg in errs[:8]:
-          st.warning(err_msg)
