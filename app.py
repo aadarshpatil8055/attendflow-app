@@ -24,6 +24,8 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "roll_no": "101",
         "name": "aadarsh patil",
         "email": "aadarshpatil7620@gmail.com",
+        "present_units": 0.0,
+        "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
     },
@@ -31,6 +33,8 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "roll_no": "102",
         "name": "Priya Patel",
         "email": "priya.parent@example.com",
+        "present_units": 0.0,
+        "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
     },
@@ -41,6 +45,8 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "roll_no": "201",
         "name": "Aarav Kulkarni",
         "email": "aarav.kulkarni201@example.com",
+        "present_units": 0.0,
+        "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
     },
@@ -48,6 +54,8 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "roll_no": "202",
         "name": "Meera Joshi",
         "email": "meera.joshi202@example.com",
+        "present_units": 0.0,
+        "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
     },
@@ -69,7 +77,7 @@ SLOTS_CONFIG = [
                 " attendance % limit."
             ),
             (
-                "Shows uploaded attendance %, required limit %, and exact"
+                "Shows calculated overall attendance %, required limit %, and"
                 " shortfall %."
             ),
             (
@@ -81,24 +89,24 @@ SLOTS_CONFIG = [
     {
         "id": "slot_2",
         "step": "02",
-        "tag": "ROSTER & IMPORTS",
-        "title": "Student Info & Percentage Uploaders",
+        "tag": "ROSTER & MARKED ATTENDANCE BOXES",
+        "title": "Student Info & Marked Attendance Upload Boxes",
         "summary": (
-            "Add students or upload separate Student Info and Student"
-            " Percentage Info files for the selected class."
+            "Add students, upload student info, and drop marked attendance"
+            " files in boxes to auto-calculate overall % and send alerts."
         ),
         "points": [
             (
-                "Add individual students (Roll No, Name, Email ID) to the"
-                " active class."
+                "Add individual students (Roll No, Name, Email ID) or upload a"
+                " Student Info sheet."
             ),
             (
-                "Use Student Info Uploader (.csv / .xlsx) to import or merge"
-                " student details."
+                "Add one or multiple marked attendance files (.csv / .xlsx)"
+                " in the Marked Attendance Upload Boxes."
             ),
             (
-                "Use Student Percentage Info Uploader (.csv / .xlsx) to apply"
-                " percentages and send alerts."
+                "Automatically calculates overall attendance % across all"
+                " uploaded files and sends low-attendance emails."
             ),
         ],
     },
@@ -108,13 +116,13 @@ SLOTS_CONFIG = [
         "tag": "AUTOMATION & LOGS",
         "title": "Auto-Email Rules & Dispatch History",
         "summary": (
-            "Configure automatic low-attendance emails on percentage upload,"
-            " edit templates, and check logs."
+            "Configure automatic low-attendance emails after overall %"
+            " calculation, edit templates, and check logs."
         ),
         "points": [
             (
-                "Toggle automatic low-attendance emails when percentage sheets"
-                " are uploaded."
+                "Toggle automatic low-attendance emails when marked attendance"
+                " files are calculated."
             ),
             (
                 "Customize subject and message templates with placeholders like"
@@ -330,21 +338,32 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   name = str(student.get("name", "Student")).strip()
   email = str(student.get("email", "")).strip()
 
-  if "has_attendance" in student:
-    has_pct = bool(student.get("has_attendance"))
-    raw_pct = float(student.get("attendance_pct", 0.0) or 0.0)
+  has_pct = bool(student.get("has_attendance", False))
+  pres_u = float(student.get("present_units", 0.0) or 0.0)
+  tot_u = float(student.get("total_units", 0.0) or 0.0)
+
+  if tot_u > 0:
+    pct = round(max(0.0, min(100.0, (pres_u / tot_u) * 100.0)), 1)
+    has_pct = True
+  elif has_pct:
+    pct = round(
+        max(0.0, min(100.0, float(student.get("attendance_pct", 0.0) or 0.0))),
+        1,
+    )
+    pres_u = pct
+    tot_u = 100.0
   else:
-    # Backward compatibility if an older workspace record had base_present / base_total
-    b_tot = int(student.get("base_total", 0) or 0)
-    b_pres = float(student.get("base_present", 0.0) or 0.0)
-    has_pct = b_tot > 0
-    raw_pct = round((b_pres / b_tot) * 100, 1) if b_tot > 0 else 0.0
+    pct = 0.0
+    pres_u = 0.0
+    tot_u = 0.0
 
   return {
       "roll_no": roll,
       "name": name,
       "email": email,
-      "attendance_pct": round(max(0.0, min(100.0, raw_pct)), 1) if has_pct else 0.0,
+      "present_units": pres_u,
+      "total_units": tot_u,
+      "attendance_pct": pct,
       "has_attendance": has_pct,
   }
 
@@ -472,7 +491,7 @@ def build_workspace_payload(email_key: str) -> dict:
               (
                   "Dear Parent,\n\n"
                   "This is to inform you that {name} ({class_name}) currently"
-                  " has {attendance}% attendance, which is below the"
+                  " has {attendance}% overall attendance, which is below the"
                   " required {threshold}% attendance limit.\n"
                   "Please ensure regular attendance.\n\n"
                   "Regards,\nClass Teacher"
@@ -530,7 +549,7 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
           (
               "Dear Parent,\n\n"
               "This is to inform you that {name} ({class_name}) currently"
-              " has {attendance}% attendance, which is below the"
+              " has {attendance}% overall attendance, which is below the"
               " required {threshold}% attendance limit.\n"
               "Please ensure regular attendance.\n\n"
               "Regards,\nClass Teacher"
@@ -606,17 +625,19 @@ def load_teacher_workspace(email_key: str) -> dict:
 
 
 def clear_active_class_percentages() -> None:
-  """Keeps class name, class limit, and student contact info intact; clears uploaded percentages."""
+  """Keeps class name, class limit, and student contact info intact; clears calculated attendance."""
   active_cls = get_active_class()
   preserved_name = str(active_cls.get("name", "Class")).strip()
   for idx, s in enumerate(active_cls.get("students", [])):
     if isinstance(s, dict):
       s["roll_no"] = str(s.get("roll_no", idx + 101)).strip()
+      s["present_units"] = 0.0
+      s["total_units"] = 0.0
       s["attendance_pct"] = 0.0
       s["has_attendance"] = False
   save_persistent_data()
   st.session_state.last_banner_msg = (
-      f"Cleared uploaded percentages for [{preserved_name}] at"
+      f"Cleared calculated attendance for [{preserved_name}] at"
       f" {datetime.now().strftime('%I:%M:%S %p')} — student info and class"
       " settings kept."
   )
@@ -678,6 +699,208 @@ def load_spreadsheet_dataframe(file_obj, sheet_name=None) -> pd.DataFrame:
   return df
 
 
+def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
+  """Extracts roll_no, name, email, and (present_units, total_units) from a marked attendance sheet."""
+  df = df.copy()
+  df.columns = [str(col).strip().lower() for col in df.columns]
+
+  meta_cols = {
+      "roll_no",
+      "roll",
+      "roll no",
+      "name",
+      "student_name",
+      "email",
+      "parent_email",
+      "attendance",
+      "attendance_pct",
+      "percentage",
+      "present_days",
+      "days_present",
+      "total_days",
+      "total_classes",
+  }
+  marked_cols = [c for c in df.columns if c not in meta_cols]
+
+  parsed: list[dict] = []
+  for idx, row in df.iterrows():
+    roll = ""
+    for rk in ("roll_no", "roll", "roll no"):
+      if rk in df.columns and not pd.isna(row.get(rk)):
+        roll = str(row[rk]).strip()
+        break
+
+    name = ""
+    for nk in ("name", "student_name"):
+      if nk in df.columns and not pd.isna(row.get(nk)):
+        name = str(row[nk]).strip()
+        break
+
+    email = ""
+    for ek in ("email", "parent_email"):
+      if ek in df.columns and not pd.isna(row.get(ek)):
+        email = str(row[ek]).strip()
+        break
+
+    present_u = 0.0
+    total_u = 0.0
+
+    p_col = next(
+        (c for c in ("present_days", "days_present") if c in df.columns), None
+    )
+    t_col = next(
+        (c for c in ("total_days", "total_classes") if c in df.columns), None
+    )
+    if (
+        p_col
+        and t_col
+        and not pd.isna(row.get(p_col))
+        and not pd.isna(row.get(t_col))
+    ):
+      try:
+        pv = float(row[p_col])
+        tv = float(row[t_col])
+        if tv > 0:
+          present_u = max(0.0, pv)
+          total_u = tv
+      except (ValueError, TypeError):
+        pass
+
+    if total_u == 0 and marked_cols:
+      for mc in marked_cols:
+        val = row.get(mc)
+        if pd.isna(val):
+          continue
+        s_val = str(val).strip().lower()
+        if s_val in {"p", "present", "1", "1.0", "yes", "y", "true"}:
+          present_u += 1.0
+          total_u += 1.0
+        elif s_val in {"a", "absent", "0", "0.0", "no", "n", "false"}:
+          total_u += 1.0
+
+    if total_u == 0:
+      for pc in ("attendance", "attendance_pct", "percentage"):
+        if pc in df.columns and not pd.isna(row.get(pc)):
+          try:
+            pct_v = round(max(0.0, min(100.0, float(row[pc]))), 1)
+            present_u = pct_v
+            total_u = 100.0
+          except (ValueError, TypeError):
+            pass
+          break
+
+    if total_u > 0 and (roll or name or email):
+      parsed.append({
+          "roll_no": roll or str(idx + 101),
+          "name": name,
+          "email": email,
+          "present_units": present_u,
+          "total_units": total_u,
+      })
+
+  return parsed
+
+
+def calculate_overall_from_files(
+    active_cls: dict, file_objects: list
+) -> tuple[int, int, list[str]]:
+  """Aggregates all marked attendance files in the upload box(es) and updates overall %."""
+  cur_students = active_cls.setdefault("students", [])
+  by_roll = {
+      str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
+  }
+  by_email = {
+      str(s.get("email", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("email", "")).strip()
+  }
+  by_name = {
+      str(s.get("name", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("name", "")).strip()
+  }
+
+  totals_map: dict[int, dict] = {}
+  errors: list[str] = []
+  files_processed = 0
+
+  for f_obj in file_objects:
+    if f_obj is None:
+      continue
+    try:
+      fname = (getattr(f_obj, "name", "") or "").lower()
+      if fname.endswith(".xlsx"):
+        xl = pd.ExcelFile(f_obj)
+        dfs = [pd.read_excel(f_obj, sheet_name=sh) for sh in xl.sheet_names]
+      else:
+        dfs = [pd.read_csv(f_obj)]
+
+      file_had_rows = False
+      for df in dfs:
+        rows = parse_marked_attendance_rows(df)
+        for r in rows:
+          file_had_rows = True
+          r_key = str(r.get("roll_no", "")).strip().lower()
+          e_key = str(r.get("email", "")).strip().lower()
+          n_key = str(r.get("name", "")).strip().lower()
+
+          target = (
+              by_roll.get(r_key) or by_email.get(e_key) or by_name.get(n_key)
+          )
+          if target is None:
+            new_r = str(r.get("roll_no") or (len(cur_students) + 101)).strip()
+            target = {
+                "roll_no": new_r,
+                "name": str(r.get("name") or f"Student {new_r}").strip(),
+                "email": str(r.get("email") or "").strip(),
+                "present_units": 0.0,
+                "total_units": 0.0,
+                "attendance_pct": 0.0,
+                "has_attendance": False,
+            }
+            cur_students.append(target)
+            by_roll[new_r.lower()] = target
+            if target["email"]:
+              by_email[target["email"].lower()] = target
+            if target["name"]:
+              by_name[target["name"].lower()] = target
+
+          obj_id = id(target)
+          if obj_id not in totals_map:
+            totals_map[obj_id] = {
+                "student": target,
+                "present": 0.0,
+                "total": 0.0,
+            }
+          totals_map[obj_id]["present"] += float(r["present_units"])
+          totals_map[obj_id]["total"] += float(r["total_units"])
+
+      if file_had_rows:
+        files_processed += 1
+      else:
+        errors.append(
+            f"Could not find attendance columns (P/A, Present/Absent,"
+            f" present_days/total_days, or attendance) in '{getattr(f_obj, 'name', 'file')}'."
+        )
+    except Exception as exc:
+      errors.append(f"Error reading '{getattr(f_obj, 'name', 'file')}': {exc}")
+
+  updated_students = 0
+  for entry in totals_map.values():
+    st_obj = entry["student"]
+    pres = entry["present"]
+    tot = entry["total"]
+    if tot > 0:
+      overall_pct = round(max(0.0, min(100.0, (pres / tot) * 100.0)), 1)
+      st_obj["present_units"] = round(pres, 1)
+      st_obj["total_units"] = round(tot, 1)
+      st_obj["attendance_pct"] = overall_pct
+      st_obj["has_attendance"] = True
+      updated_students += 1
+
+  return files_processed, updated_students, errors
+
+
 def init_state() -> None:
   if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
@@ -707,7 +930,7 @@ def init_state() -> None:
     st.session_state.body_template = (
         "Dear Parent,\n\n"
         "This is to inform you that {name} ({class_name}) currently"
-        " has {attendance}% attendance, which is below the"
+        " has {attendance}% overall attendance, which is below the"
         " required {threshold}% attendance limit.\n"
         "Please ensure regular attendance.\n\n"
         "Regards,\nClass Teacher"
@@ -764,7 +987,11 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
     has_pct = bool(s.get("has_attendance", False))
-    pct = round(float(s.get("attendance_pct", 0.0) or 0.0), 1) if has_pct else 0.0
+    pct = (
+        round(float(s.get("attendance_pct", 0.0) or 0.0), 1)
+        if has_pct
+        else 0.0
+    )
     shortfall = round(max(0.0, float(cutoff) - pct), 1) if has_pct else 0.0
     is_defaulter = has_pct and (pct < cutoff)
 
@@ -1139,7 +1366,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
         st.rerun()
     with sc3:
       st.caption(
-          "Save class name/limit or clear uploaded percentages while keeping"
+          "Save class name/limit or clear calculated attendance while keeping"
           " student info."
       )
 
@@ -1407,10 +1634,10 @@ if not st.session_state.logged_in:
             <div class="login-pill">🌿 AttendFlow • Class Teacher Workload Studio</div>
             <h1 class="login-hero-title">Low Attendance Alerts &amp; Separate Class Mails</h1>
             <p class="login-hero-sub">
-                Built to reduce class teacher workload: upload student and
-                percentage sheets, send low-attendance notifications
-                automatically or on demand, and send separate class mails
-                without daily roll-call entry.
+                Built to reduce class teacher workload: drop marked attendance
+                files in boxes, automatically calculate overall attendance %,
+                send low-attendance notifications, and send separate class
+                mails.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -1418,12 +1645,12 @@ if not st.session_state.logged_in:
                     Save your 16-character Gmail App Password on first setup; sign in next time using only your Gmail and portal password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📧 Low Attendance Alerts &amp; Separate Mails</strong>
-                    Notify below-limit students from uploaded percentages and send separate or all-class notices in one click.
+                    <strong>📊 Marked Attendance Boxes → Auto % &amp; Alerts</strong>
+                    Add marked attendance files in boxes to automatically calculate overall attendance % and email low-attendance students.
                 </div>
                 <div class="login-feature-item">
-                    <strong>🔄 Update App Password Anytime</strong>
-                    Change or verify your 16-character Gmail App Password anytime from inside the workspace.
+                    <strong>📧 Separate &amp; All-Class Mails</strong>
+                    Send separate notices to one class or email all classes at once in one click.
                 </div>
             </div>
             <div style="margin-top: 1.35rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -1753,9 +1980,9 @@ if st.session_state.current_view == "hub":
     tc1, tc2, tc3 = st.columns([2.4, 0.95, 0.95], vertical_alignment="center")
     with tc1:
       st.caption(
-          "Upload attendance percentages in **Slot 02**, review and email"
-          " low-attendance students in **Slot 01**, or send separate class"
-          " notices in **Slot 04**."
+          "Drop marked attendance files in **Slot 02** to auto-calculate"
+          " overall %, review/email low-attendance students in **Slot 01**, or"
+          " send separate class notices in **Slot 04**."
       )
     with tc2:
       if st.button(
@@ -1783,15 +2010,15 @@ if st.session_state.current_view == "hub":
   m2.metric("Class Students", len(summary_df))
   m3.metric(f"Low Attendance (< {class_threshold}%)", len(defaulters_df))
   m4.metric(
-      "Uploaded % Count",
+      "Calculated % Count",
       int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0,
   )
 
   st.divider()
   st.subheader(f"Workspace Slots for {active_cls['name']}")
   st.caption(
-      "Open any slot below to manage low-attendance alerts, uploads,"
-      " automation, or separate class mails."
+      "Open any slot below to manage low-attendance alerts, marked attendance"
+      " upload boxes, automation, or separate class mails."
   )
 
   for slot in SLOTS_CONFIG:
@@ -1912,22 +2139,23 @@ if st.session_state.current_view == "slot_1":
     st.subheader(f"Low Attendance List — {active_cls['name']}")
     st.caption(
         f"Students in {active_cls['name']} below {class_threshold}%"
-        " attendance limit (based on uploaded attendance percentage)."
+        " attendance limit (based on overall attendance calculated from marked"
+        " attendance files)."
     )
 
-    uploaded_count = (
+    calc_count = (
         int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0
     )
-    if summary_df.empty or uploaded_count == 0:
+    if summary_df.empty or calc_count == 0:
       st.info(
-          f"No attendance percentages uploaded for **{active_cls['name']}**"
-          " yet. Upload a percentage file in **Slot 02** to identify"
-          " low-attendance students."
+          f"No marked attendance calculated for **{active_cls['name']}**"
+          " yet. Add marked attendance files in **Slot 02** to automatically"
+          " calculate overall attendance %."
       )
     elif defaulters_df.empty:
       st.success(
           f"Zero low-attendance students in {active_cls['name']}! All"
-          f" students meet or exceed {class_threshold}% attendance."
+          f" students meet or exceed {class_threshold}% overall attendance."
       )
     else:
       st.dataframe(
@@ -1947,7 +2175,7 @@ if st.session_state.current_view == "slot_1":
               "name": "Student Name",
               "email": "Email ID",
               "attendance": st.column_config.NumberColumn(
-                  "Attendance %", format="%.1f%%"
+                  "Overall Attendance %", format="%.1f%%"
               ),
               "shortfall": st.column_config.NumberColumn(
                   "Shortfall %", format="%.1f%%"
@@ -1987,10 +2215,10 @@ if st.session_state.current_view == "slot_1":
           st.success(f"Sent {ok} email(s), {fail} failed.")
 
 # ------------------------------------------
-# SLOT 02: STUDENT INFO & PERCENTAGE UPLOADERS
+# SLOT 02: STUDENT INFO & MARKED ATTENDANCE UPLOAD BOXES
 # ------------------------------------------
 elif st.session_state.current_view == "slot_2":
-  left_s, right_s = st.columns([1.15, 1.3], gap="large")
+  left_s, right_s = st.columns([1.18, 1.27], gap="large")
   with left_s:
     with st.container(border=True):
       st.subheader(f"Add Student to {active_cls['name']}")
@@ -2011,6 +2239,8 @@ elif st.session_state.current_view == "slot_2":
                 "roll_no": new_roll,
                 "name": f_name.strip(),
                 "email": f_email.strip(),
+                "present_units": 0.0,
+                "total_units": 0.0,
                 "attendance_pct": 0.0,
                 "has_attendance": False,
             })
@@ -2018,15 +2248,15 @@ elif st.session_state.current_view == "slot_2":
             st.success(f"Added {f_name.strip()} to {active_cls['name']}.")
             st.rerun()
 
-    # UPLOADER 1: STUDENT INFO UPLOADER
+    # BOX 1: STUDENT INFO UPLOADER
     with st.container(border=True):
-      st.subheader("1️⃣ Student Info Uploader")
+      st.subheader("📦 Box 1: Student Info Uploader")
       st.caption(
           f"Upload a .csv or .xlsx file for **{active_cls['name']}** with"
           " columns: name, email, optional roll_no."
       )
       info_file = st.file_uploader(
-          "Upload Student Info (.csv or .xlsx)",
+          "Drop Student Info File (.csv or .xlsx)",
           type=["csv", "xlsx"],
           key=f"student_info_uploader_{active_cls['id']}",
       )
@@ -2090,6 +2320,10 @@ elif st.session_state.current_view == "slot_2":
                       "roll_no": roll_v,
                       "name": name_v,
                       "email": email_v,
+                      "present_units": float(
+                          prev.get("present_units", 0.0) or 0.0
+                      ),
+                      "total_units": float(prev.get("total_units", 0.0) or 0.0),
                       "attendance_pct": float(
                           prev.get("attendance_pct", 0.0) or 0.0
                       ),
@@ -2115,173 +2349,99 @@ elif st.session_state.current_view == "slot_2":
           except Exception as e:
             st.error(f"Student Info import failed: {e}")
 
-    # UPLOADER 2: STUDENT PERCENTAGE INFO UPLOADER
+    # BOX 2: MARKED ATTENDANCE UPLOAD BOXES (MULTI-FILE + SECONDARY BOX)
     with st.container(border=True):
-      st.subheader("2️⃣ Student Percentage Info Uploader")
+      st.subheader("📦 Box 2: Marked Attendance Upload Boxes")
       st.caption(
-          f"Upload a .csv or .xlsx file for **{active_cls['name']}** with"
-          " column: attendance (matched by roll_no, email, or name)."
+          f"Drop one or more marked attendance files (.csv / .xlsx) for"
+          f" **{active_cls['name']}**. Supports lecture/day columns"
+          " (`P`/`A`, `Present`/`Absent`, `1`/`0`), `present_days`/`total_days`,"
+          " or `attendance` %."
       )
-      pct_file = st.file_uploader(
-          "Upload Student Percentage Info (.csv or .xlsx)",
+
+      marked_batch_files = st.file_uploader(
+          "Marked Attendance Box A (Add One or More Files)",
           type=["csv", "xlsx"],
-          key=f"student_pct_uploader_{active_cls['id']}",
+          accept_multiple_files=True,
+          key=f"marked_att_box_a_{active_cls['id']}",
       )
-      send_on_pct_chk = st.checkbox(
-          "Automatically send low-attendance alert emails upon percentage"
-          " upload",
+      marked_extra_files = st.file_uploader(
+          "Marked Attendance Box B (Optional Extra Batch / Subject Files)",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"marked_att_box_b_{active_cls['id']}",
+      )
+
+      send_on_calc_chk = st.checkbox(
+          "Automatically calculate overall % and send low-attendance alert"
+          " emails",
           value=bool(st.session_state.auto_send_on_upload),
-          key=f"send_on_pct_checkbox_{active_cls['id']}",
+          key=f"send_on_calc_checkbox_{active_cls['id']}",
       )
-      if send_on_pct_chk != st.session_state.auto_send_on_upload:
-        st.session_state.auto_send_on_upload = send_on_pct_chk
+      if send_on_calc_chk != st.session_state.auto_send_on_upload:
+        st.session_state.auto_send_on_upload = send_on_calc_chk
         save_persistent_data()
 
-      if pct_file is not None:
-        pct_sheet = None
-        if (getattr(pct_file, "name", "") or "").lower().endswith(".xlsx"):
-          xl_pct = pd.ExcelFile(pct_file)
-          pct_sheet = (
-              st.selectbox(
-                  "Select Sheet (Percentage Info)",
-                  xl_pct.sheet_names,
-                  key=f"pct_sheet_sel_{active_cls['id']}",
-              )
-              if len(xl_pct.sheet_names) > 1
-              else xl_pct.sheet_names[0]
+      combined_marked_files = list(marked_batch_files or []) + list(
+          marked_extra_files or []
+      )
+
+      if st.button(
+          f"📊 Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
+          " File(s))",
+          type="primary",
+          key=f"calc_marked_att_btn_{active_cls['id']}",
+          disabled=(len(combined_marked_files) == 0),
+          use_container_width=True,
+      ):
+        files_ok, studs_ok, parse_errs = calculate_overall_from_files(
+            active_cls, combined_marked_files
+        )
+        for err_item in parse_errs:
+          st.warning(err_item)
+
+        if studs_ok > 0:
+          save_persistent_data()
+          new_summary = compute_student_summary(
+              active_cls.get("students", []),
+              threshold=class_threshold,
           )
+          new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
 
-        if st.button(
-            "📊 Apply Percentage Info & Send Alerts",
-            type="primary",
-            key=f"import_pct_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          try:
-            df_pct = load_spreadsheet_dataframe(pct_file, sheet_name=pct_sheet)
-            if "attendance" not in df_pct.columns:
-              st.error(
-                  "Percentage Info file must include an 'attendance' column."
+          if (
+              st.session_state.auto_send_on_upload
+              and not new_defaulters.empty
+          ):
+            with st.spinner(
+                "Overall % calculated — sending low-attendance emails..."
+            ):
+              ok, fail = dispatch_defaulter_emails(
+                  new_defaulters,
+                  trigger_label="Auto After Marked Attendance Calculation",
+                  class_obj=active_cls,
               )
-            else:
-              cur_students = active_cls.setdefault("students", [])
-              by_roll = {
-                  str(s.get("roll_no", "")).strip().lower(): s
-                  for s in cur_students
-              }
-              by_email = {
-                  str(s.get("email", "")).strip().lower(): s
-                  for s in cur_students
-                  if str(s.get("email", "")).strip()
-              }
-              by_name = {
-                  str(s.get("name", "")).strip().lower(): s
-                  for s in cur_students
-                  if str(s.get("name", "")).strip()
-              }
-
-              updated_count = 0
-              added_count = 0
-
-              for idx, r in df_pct.iterrows():
-                if pd.isna(r.get("attendance")):
-                  continue
-                try:
-                  att_val = round(
-                      max(0.0, min(100.0, float(r["attendance"]))), 1
-                  )
-                except (ValueError, TypeError):
-                  continue
-
-                r_key = (
-                    ""
-                    if "roll_no" not in df_pct.columns
-                    or pd.isna(r.get("roll_no"))
-                    else str(r["roll_no"]).strip()
-                )
-                n_key = (
-                    ""
-                    if "name" not in df_pct.columns or pd.isna(r.get("name"))
-                    else str(r["name"]).strip()
-                )
-                e_key = (
-                    ""
-                    if "email" not in df_pct.columns or pd.isna(r.get("email"))
-                    else str(r["email"]).strip()
-                )
-
-                target = (
-                    by_roll.get(r_key.lower())
-                    or by_email.get(e_key.lower())
-                    or by_name.get(n_key.lower())
-                )
-
-                if target is not None:
-                  target["attendance_pct"] = att_val
-                  target["has_attendance"] = True
-                  if n_key and not target.get("name"):
-                    target["name"] = n_key
-                  if e_key and not target.get("email"):
-                    target["email"] = e_key
-                  updated_count += 1
-                elif n_key or e_key:
-                  new_r = r_key or str(len(cur_students) + 101 + idx)
-                  new_entry = {
-                      "roll_no": new_r,
-                      "name": n_key or f"Student {new_r}",
-                      "email": e_key,
-                      "attendance_pct": att_val,
-                      "has_attendance": True,
-                  }
-                  cur_students.append(new_entry)
-                  by_roll[new_r.lower()] = new_entry
-                  if e_key:
-                    by_email[e_key.lower()] = new_entry
-                  if n_key:
-                    by_name[n_key.lower()] = new_entry
-                  added_count += 1
-
-              save_persistent_data()
-
-              new_summary = compute_student_summary(
-                  active_cls.get("students", []),
-                  threshold=class_threshold,
-              )
-              new_defaulters = new_summary[new_summary["status"] == "Defaulter"]
-
-              if (
-                  st.session_state.auto_send_on_upload
-                  and not new_defaulters.empty
-              ):
-                with st.spinner(
-                    "Percentage info applied — sending low-attendance emails..."
-                ):
-                  ok, fail = dispatch_defaulter_emails(
-                      new_defaulters,
-                      trigger_label="Auto on Percentage Info Upload",
-                      class_obj=active_cls,
-                  )
-                st.session_state.last_banner_msg = (
-                    f"[{active_cls['name']}] Percentage Info Applied"
-                    f" ({updated_count} updated, {added_count} added):"
-                    f" Sent {ok} low-attendance email(s) ({fail} failed)."
-                )
-              else:
-                st.session_state.last_banner_msg = (
-                    f"[{active_cls['name']}] Percentage Info Applied"
-                    f" ({updated_count} updated, {added_count} added)."
-                )
-              save_persistent_data()
-              st.rerun()
-          except Exception as e:
-            st.error(f"Percentage Info import failed: {e}")
+            st.session_state.last_banner_msg = (
+                f"[{active_cls['name']}] Calculated overall attendance from"
+                f" {files_ok} file(s) for {studs_ok} student(s) • Sent {ok}"
+                f" low-attendance email(s) ({fail} failed)."
+            )
+          else:
+            st.session_state.last_banner_msg = (
+                f"[{active_cls['name']}] Calculated overall attendance from"
+                f" {files_ok} file(s) for {studs_ok} student(s)."
+            )
+          save_persistent_data()
+          st.rerun()
+        elif not parse_errs:
+          st.warning("No valid attendance rows found in the uploaded files.")
 
   with right_s:
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
       st.caption(
-          "Edit Roll No, Name, or Email ID as needed. Attendance % is read-only"
-          " and updated via the Percentage Info Uploader."
+          "Edit Roll No, Name, or Email ID as needed. Overall Attendance % is"
+          " read-only and calculated automatically from uploaded marked"
+          " attendance files."
       )
       if not summary_df.empty:
         edit_df = summary_df[
@@ -2297,7 +2457,7 @@ elif st.session_state.current_view == "slot_2":
                 "name": "Student Name",
                 "email": "Email ID",
                 "attendance": st.column_config.NumberColumn(
-                    "Attendance %", disabled=True, format="%.1f%%"
+                    "Overall %", disabled=True, format="%.1f%%"
                 ),
                 "status": st.column_config.TextColumn("Status", disabled=True),
             },
@@ -2328,6 +2488,10 @@ elif st.session_state.current_view == "slot_2":
                   "roll_no": rv,
                   "name": nv,
                   "email": ev,
+                  "present_units": float(
+                      old.get("present_units", 0.0) or 0.0
+                  ),
+                  "total_units": float(old.get("total_units", 0.0) or 0.0),
                   "attendance_pct": float(
                       old.get("attendance_pct", 0.0) or 0.0
                   ),
@@ -2347,8 +2511,8 @@ elif st.session_state.current_view == "slot_3":
   with st.container(border=True):
     st.subheader("Automation Rules & Low-Attendance Email Template")
     auto_up = st.toggle(
-        "Automatically send low-attendance alert emails when percentage sheet"
-        " is uploaded",
+        "Automatically send low-attendance alert emails when marked"
+        " attendance files are calculated",
         value=bool(st.session_state.auto_send_on_upload),
         key="auto_upload_toggle",
     )
