@@ -25,6 +25,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "roll_no": "101",
         "name": "Aadarsh Patil",
         "email": "aadarshpatil7620@gmail.com",
+        "parent_email": "aadarshpatil7620@gmail.com",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -33,7 +34,8 @@ DEFAULT_STUDENTS_CLASS_1 = [
     {
         "roll_no": "102",
         "name": "Priya Patel",
-        "email": "priya.parent@example.com",
+        "email": "priya.student@example.com",
+        "parent_email": "priya.parent@example.com",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -45,7 +47,8 @@ DEFAULT_STUDENTS_CLASS_2 = [
     {
         "roll_no": "201",
         "name": "Aarav Kulkarni",
-        "email": "aarav.kulkarni201@example.com",
+        "email": "aarav.student201@example.com",
+        "parent_email": "aarav.parent201@example.com",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -54,7 +57,8 @@ DEFAULT_STUDENTS_CLASS_2 = [
     {
         "roll_no": "202",
         "name": "Meera Joshi",
-        "email": "meera.joshi202@example.com",
+        "email": "meera.student202@example.com",
+        "parent_email": "meera.parent202@example.com",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -113,7 +117,7 @@ SLOTS_CONFIG = [
         "title": "Send Attendance Alert",
         "summary": (
             "Drop marked attendance files in boxes to auto-calculate overall"
-            " % and send low-attendance alert emails."
+            " % and send low-attendance alert emails to parents."
         ),
         "points": [
             (
@@ -121,11 +125,11 @@ SLOTS_CONFIG = [
                 " with P/A, present_days/total_days, or attendance %."
             ),
             (
-                "Emails are matched automatically from Slot 05 (Adding Student"
-                " Info)—no email column needed in attendance files."
+                "Low-attendance alert emails always go to each student's"
+                " Parent Email from Slot 05."
             ),
             (
-                "Automatically sends low-attendance alert emails when enabled,"
+                "Automatically sends parent low-attendance alerts when enabled,"
                 " or trigger manually with live template preview."
             ),
         ],
@@ -137,7 +141,7 @@ SLOTS_CONFIG = [
         "title": "Personal Notification Send Email",
         "summary": (
             "Send personal emails to selected student(s), a separate class, or"
-            " all classes at once."
+            " all classes, with an option to include parents."
         ),
         "points": [
             (
@@ -145,12 +149,12 @@ SLOTS_CONFIG = [
                 " specific/all classes."
             ),
             (
-                "Use presets or write custom subject/body with {name},"
-                " {class_name}, {roll_no}, and {date}."
+                "Toggle Include Parent to also send personal notifications to"
+                " each selected student's Parent Email."
             ),
             (
-                "Every sent personal notification is recorded in Slot 04 (Trace"
-                " Emails)."
+                "Use presets or custom subject/body with {name}, {class_name},"
+                " {roll_no}, and {date}."
             ),
         ],
     },
@@ -161,7 +165,7 @@ SLOTS_CONFIG = [
         "title": "Defaulter List",
         "summary": (
             "Inspect students below the class attendance limit, see recovery"
-            " classes needed, and export or email defaulters."
+            " classes needed, and export or email defaulters' parents."
         ),
         "points": [
             (
@@ -174,7 +178,7 @@ SLOTS_CONFIG = [
             ),
             (
                 "Download CSV or send low-attendance alert emails to all"
-                " defaulters in one click."
+                " defaulters' parents in one click."
             ),
         ],
     },
@@ -206,23 +210,29 @@ SLOTS_CONFIG = [
         "title": "Adding Student Info",
         "summary": (
             "Add individual students or bulk-import Student Info (.csv /"
-            " .xlsx) with Roll No, Name, and Email ID."
+            " .xlsx) with Roll No, Name, Student Email, and Parent Email."
         ),
         "points": [
             (
-                "Add single students (Roll No, Student Name, Email ID) to the"
-                " active class."
+                "Add single students (Roll No, Student Name, Student Email,"
+                " Parent Email) to the active class."
             ),
             (
-                "Import .csv or .xlsx rosters to replace or merge by Roll No."
+                "Import .csv or .xlsx rosters (including parent_email) to"
+                " replace or merge by Roll No."
             ),
             (
-                "Update student details while calculated overall % stays"
+                "Edit contact details while calculated overall % stays"
                 " protected from manual edits."
             ),
         ],
     },
 ]
+
+
+def is_valid_email(val: str) -> bool:
+  s = str(val or "").strip()
+  return "@" in s and "." in s.split("@")[-1]
 
 
 def get_secret_or_env(key_name: str) -> str:
@@ -402,6 +412,9 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   roll = str(student.get("roll_no", fallback_roll)).strip() or fallback_roll
   name = str(student.get("name", "Student")).strip()
   email = str(student.get("email", "")).strip()
+  raw_parent = str(student.get("parent_email", "")).strip()
+  # Migrate legacy single-email records cleanly while keeping parent_email distinct
+  parent_email = raw_parent if raw_parent else email
 
   has_pct = bool(student.get("has_attendance", False))
   pres_u = float(student.get("present_units", 0.0) or 0.0)
@@ -426,6 +439,7 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
       "roll_no": roll,
       "name": name,
       "email": email,
+      "parent_email": parent_email,
       "present_units": pres_u,
       "total_units": tot_u,
       "attendance_pct": pct,
@@ -736,6 +750,30 @@ def render_message_text(
   return out
 
 
+def send_single_smtp_email(
+    recipient_email: str,
+    subject_line: str,
+    body_text: str,
+    sender_email: str,
+    app_password: str,
+) -> None:
+  cleaned_pw = normalize_app_password(app_password)
+  if not cleaned_pw:
+    raise ValueError(
+        "Gmail 16-character App Password is missing or could not be decrypted."
+    )
+  msg = EmailMessage()
+  msg["Subject"] = subject_line
+  msg["From"] = sender_email.strip()
+  msg["To"] = recipient_email.strip()
+  msg.set_content(body_text)
+
+  with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
+    smtp.starttls()
+    smtp.login(sender_email.strip(), cleaned_pw)
+    smtp.send_message(msg)
+
+
 def send_email_alert(
     student_name: str,
     attendance: float,
@@ -754,22 +792,13 @@ def send_email_alert(
   body = render_message_text(
       custom_message, student_name, attendance, threshold, class_name, roll_no
   )
-
-  msg = EmailMessage()
-  msg["Subject"] = subj
-  msg["From"] = sender_email.strip()
-  msg["To"] = parent_email.strip()
-  msg.set_content(body)
-
-  cleaned_pw = normalize_app_password(app_password)
-  if not cleaned_pw:
-    raise ValueError(
-        "Gmail 16-character App Password is missing or could not be decrypted."
-    )
-  with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
-    smtp.starttls()
-    smtp.login(sender_email.strip(), cleaned_pw)
-    smtp.send_message(msg)
+  send_single_smtp_email(
+      recipient_email=parent_email,
+      subject_line=subj,
+      body_text=body,
+      sender_email=sender_email,
+      app_password=app_password,
+  )
 
 
 def load_spreadsheet_dataframe(file_obj, sheet_name=None) -> pd.DataFrame:
@@ -793,6 +822,7 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
       "name",
       "student_name",
       "email",
+      "student_email",
       "parent_email",
       "attendance",
       "attendance_pct",
@@ -819,10 +849,14 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
         break
 
     email = ""
-    for ek in ("email", "parent_email"):
+    for ek in ("email", "student_email"):
       if ek in df.columns and not pd.isna(row.get(ek)):
         email = str(row[ek]).strip()
         break
+
+    parent_email = ""
+    if "parent_email" in df.columns and not pd.isna(row.get("parent_email")):
+      parent_email = str(row["parent_email"]).strip()
 
     present_u = 0.0
     total_u = 0.0
@@ -871,11 +905,12 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
             pass
           break
 
-    if total_u > 0 and (roll or name or email):
+    if total_u > 0 and (roll or name or email or parent_email):
       parsed.append({
           "roll_no": roll or str(idx + 101),
           "name": name,
           "email": email,
+          "parent_email": parent_email,
           "present_units": present_u,
           "total_units": total_u,
       })
@@ -894,6 +929,11 @@ def calculate_overall_from_files(
       str(s.get("email", "")).strip().lower(): s
       for s in cur_students
       if str(s.get("email", "")).strip()
+  }
+  by_parent = {
+      str(s.get("parent_email", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("parent_email", "")).strip()
   }
   by_name = {
       str(s.get("name", "")).strip().lower(): s
@@ -923,17 +963,23 @@ def calculate_overall_from_files(
           file_had_rows = True
           r_key = str(r.get("roll_no", "")).strip().lower()
           e_key = str(r.get("email", "")).strip().lower()
+          p_key = str(r.get("parent_email", "")).strip().lower()
           n_key = str(r.get("name", "")).strip().lower()
 
           target = (
-              by_roll.get(r_key) or by_email.get(e_key) or by_name.get(n_key)
+              by_roll.get(r_key)
+              or by_email.get(e_key)
+              or by_parent.get(p_key)
+              or by_name.get(n_key)
           )
           if target is None:
             new_r = str(r.get("roll_no") or (len(cur_students) + 101)).strip()
+            p_mail = str(r.get("parent_email") or r.get("email") or "").strip()
             target = {
                 "roll_no": new_r,
                 "name": str(r.get("name") or f"Student {new_r}").strip(),
                 "email": str(r.get("email") or "").strip(),
+                "parent_email": p_mail,
                 "present_units": 0.0,
                 "total_units": 0.0,
                 "attendance_pct": 0.0,
@@ -943,6 +989,8 @@ def calculate_overall_from_files(
             by_roll[new_r.lower()] = target
             if target["email"]:
               by_email[target["email"].lower()] = target
+            if target["parent_email"]:
+              by_parent[target["parent_email"].lower()] = target
             if target["name"]:
               by_name[target["name"].lower()] = target
 
@@ -990,7 +1038,6 @@ def estimate_recovery_classes(
     return 0
   if (present_u / total_u) >= target_ratio:
     return 0
-  # Solve (present + x) / (total + x) >= target_ratio
   denom = 1.0 - target_ratio
   if denom <= 0:
     return 0
@@ -1019,6 +1066,8 @@ def init_state() -> None:
     st.session_state.active_class_id = "class_1"
   if "auto_send_on_upload" not in st.session_state:
     st.session_state.auto_send_on_upload = True
+  if "include_parent_in_personal" not in st.session_state:
+    st.session_state.include_parent_in_personal = False
   if "subject_template" not in st.session_state:
     st.session_state.subject_template = (
         "Low Attendance Alert ({class_name}): {name}"
@@ -1083,6 +1132,7 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
     roll = str(s.get("roll_no", idx + 101)).strip()
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
+    parent_email = str(s.get("parent_email", "")).strip()
     has_pct = bool(s.get("has_attendance", False))
     pres_u = float(s.get("present_units", 0.0) or 0.0)
     tot_u = float(s.get("total_units", 0.0) or 0.0)
@@ -1110,6 +1160,7 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
         "roll_no": roll,
         "name": name,
         "email": email,
+        "parent_email": parent_email,
         "attendance": pct,
         "shortfall": shortfall,
         "recovery_classes": recovery_cls,
@@ -1123,6 +1174,7 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
 def dispatch_defaulter_emails(
     defaulters_df: pd.DataFrame, trigger_label: str, class_obj: dict
 ) -> tuple[int, int, list[str]]:
+  """Low-attendance alert emails are always sent to parent_email."""
   sent_ok = 0
   sent_fail = 0
   sent_names = []
@@ -1134,19 +1186,22 @@ def dispatch_defaulter_emails(
   for _, student in defaulters_df.iterrows():
     s_name = str(student.get("name", "Student"))
     s_roll = str(student.get("roll_no", ""))
-    s_email = str(student.get("email") or "").strip()
+    p_email = str(student.get("parent_email") or "").strip()
     s_att = float(student.get("attendance", 0.0))
 
-    if not s_email or "@" not in s_email:
+    if not is_valid_email(p_email):
       sent_fail += 1
-      errors.append(f"{s_name}: missing or invalid email")
+      errors.append(
+          f"{s_name} (Roll {s_roll}): missing or invalid Parent Email"
+          " (low-attendance alerts are sent to parents)"
+      )
       continue
 
     try:
       send_email_alert(
           student_name=s_name,
           attendance=s_att,
-          parent_email=s_email,
+          parent_email=p_email,
           subject_line=st.session_state.subject_template,
           custom_message=st.session_state.body_template,
           sender_email=st.session_state.teacher_email,
@@ -1156,10 +1211,10 @@ def dispatch_defaulter_emails(
           roll_no=s_roll,
       )
       sent_ok += 1
-      sent_names.append(f"{s_name} ({s_att}%)")
+      sent_names.append(f"{s_name} -> Parent ({p_email}, {s_att}%)")
     except Exception as exc:
       sent_fail += 1
-      errors.append(f"{s_name} ({s_email}): {exc}")
+      errors.append(f"{s_name} -> Parent ({p_email}): {exc}")
 
   err_note = f" | Errors: {'; '.join(errors[:2])}" if errors else ""
   st.session_state.dispatch_history.insert(
@@ -1169,7 +1224,7 @@ def dispatch_defaulter_emails(
           "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
-          "trigger": f"{trigger_label}{err_note}",
+          "trigger": f"{trigger_label} [Parent Only]{err_note}",
           "cutoff": f"{threshold}%",
           "sent": int(sent_ok),
           "failed": int(sent_fail),
@@ -1184,6 +1239,7 @@ def send_personal_notification_emails(
     notice_subject: str,
     notice_body: str,
     target_pairs: list[tuple[dict, dict]],
+    include_parent: bool,
     trigger_label: str,
 ) -> tuple[int, int, list[str]]:
   sent_ok = 0
@@ -1230,15 +1286,7 @@ def send_personal_notification_emails(
         s_name = str(student.get("name", "Student")).strip()
         s_roll = str(student.get("roll_no", idx + 101)).strip()
         s_email = str(student.get("email") or "").strip()
-
-        if not s_email or "@" not in s_email:
-          sent_fail += 1
-          stat_bucket["fail"] += 1
-          errors.append(
-              f"[{class_name}] {s_name} (Roll {s_roll}): missing or invalid"
-              " email"
-          )
-          continue
+        p_email = str(student.get("parent_email") or "").strip()
 
         replacements = {
             "name": s_name,
@@ -1252,21 +1300,51 @@ def send_personal_notification_emails(
           personalized_subj = personalized_subj.replace(f"{{{k}}}", v)
           personalized_body = personalized_body.replace(f"{{{k}}}", v)
 
-        try:
-          msg = EmailMessage()
-          msg["Subject"] = personalized_subj
-          msg["From"] = sender_email
-          msg["To"] = s_email
-          msg.set_content(personalized_body)
-          smtp.send_message(msg)
-          sent_ok += 1
-          stat_bucket["ok"] += 1
-          stat_bucket["names"].append(f"{s_name} ({s_email})")
-        except Exception as exc:
+        # Build recipient list for this student: student email + optional parent email
+        addr_targets: list[tuple[str, str]] = []
+        if is_valid_email(s_email):
+          addr_targets.append(("Student", s_email))
+        else:
           sent_fail += 1
           stat_bucket["fail"] += 1
-          errors.append(f"[{class_name}] {s_name} ({s_email}): {exc}")
+          errors.append(
+              f"[{class_name}] {s_name} (Roll {s_roll}): missing or invalid"
+              " Student Email"
+          )
 
+        if include_parent:
+          if is_valid_email(p_email):
+            if p_email.lower() != s_email.lower():
+              addr_targets.append(("Parent", p_email))
+            else:
+              addr_targets.append(("Parent/Student", p_email))
+          else:
+            sent_fail += 1
+            stat_bucket["fail"] += 1
+            errors.append(
+                f"[{class_name}] {s_name} (Roll {s_roll}): Include Parent"
+                " selected, but Parent Email is missing or invalid"
+            )
+
+        for role_lbl, r_addr in addr_targets:
+          try:
+            msg = EmailMessage()
+            msg["Subject"] = personalized_subj
+            msg["From"] = sender_email
+            msg["To"] = r_addr
+            msg.set_content(personalized_body)
+            smtp.send_message(msg)
+            sent_ok += 1
+            stat_bucket["ok"] += 1
+            stat_bucket["names"].append(f"{s_name} [{role_lbl}: {r_addr}]")
+          except Exception as exc:
+            sent_fail += 1
+            stat_bucket["fail"] += 1
+            errors.append(
+                f"[{class_name}] {s_name} [{role_lbl} {r_addr}]: {exc}"
+            )
+
+      parent_tag = " + Parents" if include_parent else ""
       for cname, st_info in per_class_stats.items():
         recip_preview = ", ".join(st_info["names"][:5])
         if len(st_info["names"]) > 5:
@@ -1278,7 +1356,10 @@ def send_personal_notification_emails(
                 "mail_type": "Personal Notification",
                 "class_name": cname,
                 "date": today_str,
-                "trigger": f"{trigger_label}: {str(notice_subject).strip()[:36]}",
+                "trigger": (
+                    f"{trigger_label}{parent_tag}:"
+                    f" {str(notice_subject).strip()[:32]}"
+                ),
                 "cutoff": f"{st_info['threshold']}%",
                 "sent": int(st_info["ok"]),
                 "failed": int(st_info["fail"]),
@@ -1717,9 +1798,9 @@ if not st.session_state.logged_in:
             <h1 class="login-hero-title">Smart Attendance Alerts, Personal Mails &amp; Defaulter Insights</h1>
             <p class="login-hero-sub">
                 Built for every teacher to save hours every week: upload marked
-                attendance files in boxes, auto-calculate overall %, send alerts
-                &amp; personal emails, estimate recovery classes, and trace every
-                mail.
+                attendance files in boxes, auto-calculate overall %, send parent
+                low-attendance alerts &amp; personal emails, estimate recovery
+                classes, and trace every mail.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -1731,8 +1812,8 @@ if not st.session_state.logged_in:
                     01 Send Attendance Alert • 02 Personal Notification Send Email • 03 Defaulter List • 04 Trace Emails • 05 Adding Student Info.
                 </div>
                 <div class="login-feature-item">
-                    <strong>⚡ Recovery &amp; Trace Intelligence</strong>
-                    See how many classes a defaulter needs to recover, preview rendered emails, and audit every dispatch.
+                    <strong>👨‍👩‍👧 Parent &amp; Student Email Control</strong>
+                    Low-attendance alerts always go to Parent Email; personal emails let you include parents on demand.
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #a7f3d0;">
@@ -2180,8 +2261,8 @@ if st.session_state.current_view == "slot_1":
       st.subheader("📦 Marked Attendance Upload Boxes")
       st.caption(
           f"Drop marked attendance files (.csv or .xlsx) for"
-          f" **{active_cls['name']}**. Emails match automatically from **Slot"
-          " 05**."
+          f" **{active_cls['name']}**. Low-attendance alerts are always sent"
+          " to each student's **Parent Email** from Slot 05."
       )
 
       marked_batch_files = st.file_uploader(
@@ -2198,8 +2279,8 @@ if st.session_state.current_view == "slot_1":
       )
 
       send_on_calc_chk = st.checkbox(
-          "Automatically send low-attendance alert emails after calculating"
-          " overall %",
+          "Automatically send low-attendance alert emails to parents after"
+          " calculating overall %",
           value=bool(st.session_state.auto_send_on_upload),
           key=f"send_on_calc_checkbox_{active_cls['id']}",
       )
@@ -2212,7 +2293,7 @@ if st.session_state.current_view == "slot_1":
       )
 
       if st.button(
-          f"📊 Calculate Overall % & Send Attendance Alerts ({len(combined_marked_files)}"
+          f"📊 Calculate Overall % & Send Parent Alerts ({len(combined_marked_files)}"
           " File(s))",
           type="primary",
           key=f"calc_marked_att_btn_{active_cls['id']}",
@@ -2238,7 +2319,8 @@ if st.session_state.current_view == "slot_1":
               and not new_defaulters.empty
           ):
             with st.spinner(
-                "Overall % calculated — sending attendance alert emails..."
+                "Overall % calculated — sending low-attendance alerts to"
+                " parents..."
             ):
               ok, fail, send_errs = dispatch_defaulter_emails(
                   new_defaulters,
@@ -2247,7 +2329,7 @@ if st.session_state.current_view == "slot_1":
               )
             st.session_state.last_banner_msg = (
                 f"[{active_cls['name']}] Calculated {files_ok} file(s) for"
-                f" {studs_ok} student(s) • Sent {ok} alert(s), {fail}"
+                f" {studs_ok} student(s) • Sent {ok} parent alert(s), {fail}"
                 " failed."
             )
             for s_err in send_errs[:5]:
@@ -2270,7 +2352,7 @@ if st.session_state.current_view == "slot_1":
                 [
                     "roll_no",
                     "name",
-                    "email",
+                    "parent_email",
                     "attendance",
                     "shortfall",
                     "status",
@@ -2281,7 +2363,7 @@ if st.session_state.current_view == "slot_1":
             column_config={
                 "roll_no": "Roll No",
                 "name": "Student Name",
-                "email": "Email ID",
+                "parent_email": "Parent Email (Alert Target)",
                 "attendance": st.column_config.NumberColumn(
                     "Overall %", format="%.1f%%"
                 ),
@@ -2296,10 +2378,11 @@ if st.session_state.current_view == "slot_1":
 
   with col_tpl:
     with st.container(border=True):
-      st.subheader("✉️ Attendance Alert Template & Live Preview")
+      st.subheader("✉️ Parent Attendance Alert Template")
       st.caption(
-          "Placeholders: `{name}`, `{class_name}`, `{roll_no}`,"
-          " `{attendance}`, `{threshold}`, `{date}`."
+          "Low-attendance alerts always go to **Parent Email**. Placeholders:"
+          " `{name}`, `{class_name}`, `{roll_no}`, `{attendance}`,"
+          " `{threshold}`, `{date}`."
       )
 
       subj_in = st.text_input(
@@ -2360,7 +2443,7 @@ if st.session_state.current_view == "slot_1":
 
       with b2:
         if st.button(
-            f"📧 Send Alert to {len(defaulters_df)} Defaulter(s) Now",
+            f"📧 Alert {len(defaulters_df)} Defaulter Parent(s)",
             type="primary",
             key=f"manual_send_slot1_btn_{active_cls['id']}",
             disabled=defaulters_df.empty,
@@ -2368,13 +2451,13 @@ if st.session_state.current_view == "slot_1":
         ):
           st.session_state.subject_template = subj_in
           st.session_state.body_template = body_in
-          with st.spinner("Sending attendance alert emails..."):
+          with st.spinner("Sending attendance alert emails to parents..."):
             ok, fail, send_errs = dispatch_defaulter_emails(
                 defaulters_df,
                 trigger_label="Manual Attendance Alert Send",
                 class_obj=active_cls,
             )
-          st.success(f"Sent {ok} attendance alert email(s), {fail} failed.")
+          st.success(f"Sent {ok} parent alert(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
 
@@ -2421,7 +2504,8 @@ elif st.session_state.current_view == "slot_2":
             format_func=lambda i: (
                 f"Roll {stud_list[i].get('roll_no', i + 101)} •"
                 f" {stud_list[i].get('name', 'Student')}"
-                f" ({stud_list[i].get('email', 'No email')})"
+                f" (Student: {stud_list[i].get('email', '—')} | Parent:"
+                f" {stud_list[i].get('parent_email', '—')})"
             ),
             key=f"slot2_indiv_students_{active_cls['id']}",
         )
@@ -2490,15 +2574,82 @@ elif st.session_state.current_view == "slot_2":
           else "Class Notice"
       )
 
-    valid_pairs = [
-        (c, s)
-        for (c, s) in target_pairs
-        if "@" in str(s.get("email") or "").strip()
-    ]
-    st.info(
-        f"Selected: **{len(target_pairs)}** • Valid Emails:"
-        f" **{len(valid_pairs)}**"
+    # Include Parent toggle button + synchronized state
+    p_btn_col, p_chk_col, p_info_col = st.columns(
+        [1.35, 1.45, 2.0], vertical_alignment="center"
     )
+    with p_btn_col:
+      btn_lbl = (
+          "✅ Parent Included"
+          if st.session_state.include_parent_in_personal
+          else "👨‍👩‍👧 Include Parent"
+      )
+      if st.button(
+          btn_lbl,
+          key="slot2_toggle_include_parent_btn",
+          type=(
+              "primary"
+              if st.session_state.include_parent_in_personal
+              else "secondary"
+          ),
+          use_container_width=True,
+      ):
+        st.session_state.include_parent_in_personal = (
+            not st.session_state.include_parent_in_personal
+        )
+        st.rerun()
+    with p_chk_col:
+      inc_parent_val = st.checkbox(
+          "Also send to Parent Email",
+          value=bool(st.session_state.include_parent_in_personal),
+          key="slot2_include_parent_chk",
+      )
+      if inc_parent_val != st.session_state.include_parent_in_personal:
+        st.session_state.include_parent_in_personal = inc_parent_val
+        st.rerun()
+
+    include_parent_active = bool(st.session_state.include_parent_in_personal)
+
+    deliverable_addresses: list[dict] = []
+    for idx, (c, s) in enumerate(target_pairs):
+      c_name = c["name"]
+      r_no = str(s.get("roll_no", idx + 101)).strip()
+      s_nm = str(s.get("name", "Student")).strip()
+      s_em = str(s.get("email") or "").strip()
+      p_em = str(s.get("parent_email") or "").strip()
+      if is_valid_email(s_em):
+        deliverable_addresses.append({
+            "Class": c_name,
+            "Roll No": r_no,
+            "Name": s_nm,
+            "Role": "Student",
+            "Email": s_em,
+        })
+      if include_parent_active and is_valid_email(p_em):
+        deliverable_addresses.append({
+            "Class": c_name,
+            "Roll No": r_no,
+            "Name": s_nm,
+            "Role": "Parent",
+            "Email": p_em,
+        })
+
+    with p_info_col:
+      st.info(
+          f"Selected Students: **{len(target_pairs)}** • Outgoing Emails:"
+          f" **{len(deliverable_addresses)}**"
+          + (" *(Includes Parents)*" if include_parent_active else "")
+      )
+
+    with st.expander("Preview Outgoing Recipients", expanded=False):
+      if deliverable_addresses:
+        st.dataframe(
+            pd.DataFrame(deliverable_addresses),
+            use_container_width=True,
+            hide_index=True,
+        )
+      else:
+        st.warning("No valid recipient email addresses in current selection.")
 
     preset_choice = st.selectbox(
         "Quick Message Preset",
@@ -2522,23 +2673,25 @@ elif st.session_state.current_view == "slot_2":
     )
 
     if st.button(
-        f"📨 Send Personal Notification ({len(valid_pairs)} recipient(s))",
+        "📨 Send Personal Notification"
+        f" ({len(deliverable_addresses)} email(s))",
         type="primary",
         key="slot2_send_personal_btn",
-        disabled=(len(valid_pairs) == 0),
+        disabled=(len(deliverable_addresses) == 0),
         use_container_width=True,
     ):
       if not notice_subject.strip() or not notice_body.strip():
         st.warning("Please enter both subject and message.")
       else:
         with st.spinner(
-            f"Sending personal notification to {len(valid_pairs)}"
-            " recipient(s)..."
+            "Sending personal notification"
+            f" ({len(deliverable_addresses)} email(s))..."
         ):
           ok, fail, errs = send_personal_notification_emails(
               notice_subject=notice_subject.strip(),
               notice_body=notice_body.strip(),
               target_pairs=target_pairs,
+              include_parent=include_parent_active,
               trigger_label=scope_label,
           )
         if ok > 0:
@@ -2558,9 +2711,8 @@ elif st.session_state.current_view == "slot_3":
   with st.container(border=True):
     st.subheader(f"Defaulter List — {active_cls['name']}")
     st.caption(
-        f"Students strictly below {class_threshold}% overall attendance. 'Est."
-        " Classes Needed' estimates consecutive present units required to reach"
-        f" {class_threshold}%."
+        f"Students strictly below {class_threshold}% overall attendance."
+        " Low-attendance alert emails always go to **Parent Email**."
     )
 
     calc_count = (
@@ -2582,7 +2734,7 @@ elif st.session_state.current_view == "slot_3":
               [
                   "roll_no",
                   "name",
-                  "email",
+                  "parent_email",
                   "attendance",
                   "shortfall",
                   "recovery_classes",
@@ -2593,7 +2745,7 @@ elif st.session_state.current_view == "slot_3":
           column_config={
               "roll_no": "Roll No",
               "name": "Student Name",
-              "email": "Email ID",
+              "parent_email": "Parent Email",
               "attendance": st.column_config.NumberColumn(
                   "Overall %", format="%.1f%%"
               ),
@@ -2615,6 +2767,7 @@ elif st.session_state.current_view == "slot_3":
                     "roll_no",
                     "name",
                     "email",
+                    "parent_email",
                     "attendance",
                     "shortfall",
                     "recovery_classes",
@@ -2632,18 +2785,19 @@ elif st.session_state.current_view == "slot_3":
         )
       with d_col2:
         if st.button(
-            f"📧 Send Alert Emails to All {len(defaulters_df)} Defaulter(s)",
+            "📧 Send Alert Emails to All"
+            f" {len(defaulters_df)} Defaulter Parent(s)",
             type="primary",
             key=f"send_defaulters_slot3_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          with st.spinner("Sending defaulter alert emails..."):
+          with st.spinner("Sending defaulter alert emails to parents..."):
             ok, fail, send_errs = dispatch_defaulter_emails(
                 defaulters_df,
                 trigger_label="Defaulter List Direct Alert",
                 class_obj=active_cls,
             )
-          st.success(f"Sent {ok} email(s), {fail} failed.")
+          st.success(f"Sent {ok} parent alert(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
 
@@ -2754,7 +2908,7 @@ elif st.session_state.current_view == "slot_4":
 # SLOT 05: ADDING STUDENT INFO
 # ------------------------------------------
 elif st.session_state.current_view == "slot_5":
-  left_s, right_s = st.columns([1.15, 1.3], gap="large")
+  left_s, right_s = st.columns([1.15, 1.35], gap="large")
   with left_s:
     with st.container(border=True):
       st.subheader(f"Add Student to {active_cls['name']}")
@@ -2764,17 +2918,28 @@ elif st.session_state.current_view == "slot_5":
         f_roll = st.text_input("Roll Number", placeholder="103")
         f_name = st.text_input("Student Name *", placeholder="Rohan Deshmukh")
         f_email = st.text_input(
-            "Email ID *", placeholder="rohan.parent@example.com"
+            "Student Email ID *", placeholder="rohan.student@example.com"
+        )
+        f_parent_email = st.text_input(
+            "Parent Email ID *", placeholder="rohan.parent@example.com"
         )
         if st.form_submit_button("➕ Add Student", type="primary"):
-          if not f_name.strip() or not f_email.strip():
-            st.warning("Student Name and Email ID are required.")
+          if (
+              not f_name.strip()
+              or not f_email.strip()
+              or not f_parent_email.strip()
+          ):
+            st.warning(
+                "Student Name, Student Email ID, and Parent Email ID are"
+                " required."
+            )
           else:
             new_roll = f_roll.strip() or str(len(class_students) + 101)
             active_cls.setdefault("students", []).append({
                 "roll_no": new_roll,
                 "name": f_name.strip(),
                 "email": f_email.strip(),
+                "parent_email": f_parent_email.strip(),
                 "present_units": 0.0,
                 "total_units": 0.0,
                 "attendance_pct": 0.0,
@@ -2788,7 +2953,7 @@ elif st.session_state.current_view == "slot_5":
       st.subheader("📥 Bulk Upload Student Info (.csv / .xlsx)")
       st.caption(
           f"Upload a spreadsheet for **{active_cls['name']}** with `name`,"
-          " `email`, and optional `roll_no`."
+          " `email`, `parent_email`, and optional `roll_no`."
       )
       info_file = st.file_uploader(
           "Upload Student Info File (.csv or .xlsx)",
@@ -2828,7 +2993,8 @@ elif st.session_state.current_view == "slot_5":
             )
             if not {"name", "email"}.issubset(set(df_info.columns)):
               st.error(
-                  "Student Info file must include 'name' and 'email' columns."
+                  "Student Info file must include 'name' and 'email' columns"
+                  " (plus 'parent_email')."
               )
             else:
               existing_by_roll = {
@@ -2843,18 +3009,26 @@ elif st.session_state.current_view == "slot_5":
                 email_v = (
                     "" if pd.isna(r.get("email")) else str(r["email"]).strip()
                 )
+                p_email_v = (
+                    ""
+                    if "parent_email" not in df_info.columns
+                    or pd.isna(r.get("parent_email"))
+                    else str(r["parent_email"]).strip()
+                )
                 roll_v = (
                     str(idx + 101)
                     if "roll_no" not in df_info.columns
                     or pd.isna(r.get("roll_no"))
                     else str(r["roll_no"]).strip()
                 )
-                if name_v or email_v:
+                if name_v or email_v or p_email_v:
                   prev = existing_by_roll.get(roll_v, {})
                   parsed_students.append({
                       "roll_no": roll_v,
                       "name": name_v,
                       "email": email_v,
+                      "parent_email": p_email_v
+                      or str(prev.get("parent_email", "")).strip(),
                       "present_units": float(
                           prev.get("present_units", 0.0) or 0.0
                       ),
@@ -2888,12 +3062,19 @@ elif st.session_state.current_view == "slot_5":
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
       st.caption(
-          "Edit Roll No, Name, or Email ID. Overall % is read-only and"
-          " calculated automatically from Slot 01."
+          "Edit Roll No, Name, Student Email, or Parent Email. Overall % is"
+          " read-only and calculated automatically from Slot 01."
       )
       if not summary_df.empty:
         edit_df = summary_df[
-            ["roll_no", "name", "email", "attendance", "status"]
+            [
+                "roll_no",
+                "name",
+                "email",
+                "parent_email",
+                "attendance",
+                "status",
+            ]
         ]
         edited = st.data_editor(
             edit_df,
@@ -2903,7 +3084,8 @@ elif st.session_state.current_view == "slot_5":
             column_config={
                 "roll_no": "Roll No",
                 "name": "Student Name",
-                "email": "Email ID",
+                "email": "Student Email",
+                "parent_email": "Parent Email",
                 "attendance": st.column_config.NumberColumn(
                     "Overall %", disabled=True, format="%.1f%%"
                 ),
@@ -2925,17 +3107,23 @@ elif st.session_state.current_view == "slot_5":
           for idx, r in edited.iterrows():
             nv = "" if pd.isna(r.get("name")) else str(r["name"]).strip()
             ev = "" if pd.isna(r.get("email")) else str(r["email"]).strip()
+            pv = (
+                ""
+                if pd.isna(r.get("parent_email"))
+                else str(r["parent_email"]).strip()
+            )
             rv = (
                 str(idx + 101)
                 if pd.isna(r.get("roll_no"))
                 else str(r["roll_no"]).strip()
             )
             old = by_roll.get(rv, {})
-            if nv or ev:
+            if nv or ev or pv:
               new_list.append({
                   "roll_no": rv,
                   "name": nv,
                   "email": ev,
+                  "parent_email": pv,
                   "present_units": float(
                       old.get("present_units", 0.0) or 0.0
                   ),
