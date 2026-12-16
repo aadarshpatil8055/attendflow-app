@@ -224,26 +224,28 @@ SLOTS_CONFIG = [
         ],
     },
     {
-        "id": "slot_3",
+        "id": "slot_6",
         "step": "03",
-        "tag": "SHORTFALL ANALYTICS",
-        "title": "Defaulter List",
+        "tag": "DATE REMINDERS",
+        "title": "Scheduled Reminders",
         "summary": (
-            "Inspect students below the class attendance limit, see recovery"
-            " classes needed, and export or email defaulters & parents."
+            "Schedule a reminder for a specific date for chosen class(es) or"
+            " total classes; when the date arrives, a notification email goes"
+            " to the teacher and reminder emails go to students."
         ),
         "points": [
             (
-                "Lists students strictly below the active class's attendance"
-                " cutoff %."
+                "Choose Specific Class(es) or Total Classes (All Classes) and"
+                " set any target reminder date."
             ),
             (
-                "Shows shortfall % and estimated consecutive present classes"
-                " needed to reach the cutoff."
+                "When the scheduled date arrives, automatically sends a"
+                " Teacher Notification email and Student Reminder emails ('Dear"
+                " {name}')."
             ),
             (
-                "Download CSV or send separate low-attendance alert emails to"
-                " defaulters' students and parents in one click."
+                "Supports {name}, {class_name}, {roll_no}, {title}, and"
+                " {reminder_date} placeholders, plus manual Send Now."
             ),
         ],
     },
@@ -293,28 +295,26 @@ SLOTS_CONFIG = [
         ],
     },
     {
-        "id": "slot_6",
+        "id": "slot_3",
         "step": "06",
-        "tag": "DATE REMINDERS",
-        "title": "Scheduled Reminders",
+        "tag": "SHORTFALL ANALYTICS",
+        "title": "Defaulter List",
         "summary": (
-            "Schedule a reminder for a specific date for chosen class(es) or"
-            " total classes; when the date arrives, a notification email goes"
-            " to the teacher and reminder emails go to students."
+            "Inspect students below the class attendance limit, see recovery"
+            " classes needed, and export or email defaulters & parents."
         ),
         "points": [
             (
-                "Choose Specific Class(es) or Total Classes (All Classes) and"
-                " set any target reminder date."
+                "Lists students strictly below the active class's attendance"
+                " cutoff %."
             ),
             (
-                "When the scheduled date arrives, automatically sends a"
-                " Teacher Notification email and Student Reminder emails ('Dear"
-                " {name}')."
+                "Shows shortfall % and estimated consecutive present classes"
+                " needed to reach the cutoff."
             ),
             (
-                "Supports {name}, {class_name}, {roll_no}, {title}, and"
-                " {reminder_date} placeholders, plus manual Send Now."
+                "Download CSV or send separate low-attendance alert emails to"
+                " defaulters' students and parents in one click."
             ),
         ],
     },
@@ -2212,7 +2212,7 @@ if not st.session_state.logged_in:
                 </div>
                 <div class="login-feature-item">
                     <strong>📦 6 Focused Teacher Slots</strong>
-                    01 Attendance Alert • 02 Personal Mail • 03 Defaulter List • 04 Trace Emails • 05 Student Info • 06 Scheduled Reminders.
+                    01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Trace Emails • 05 Student Info • 06 Defaulter List.
                 </div>
                 <div class="login-feature-item">
                     <strong>⏰ Automatic Date Reminders &amp; Separate Student/Parent Mails</strong>
@@ -3286,106 +3286,286 @@ elif st.session_state.current_view == "slot_2":
           st.warning(err_msg)
 
 # ------------------------------------------
-# SLOT 03: DEFAULTER LIST
+# SLOT 03: SCHEDULED REMINDERS
 # ------------------------------------------
-elif st.session_state.current_view == "slot_3":
+elif st.session_state.current_view == "slot_6":
+  classes_map: dict[str, dict] = st.session_state.classes
+  all_class_ids = list(classes_map.keys())
+
   with st.container(border=True):
-    st.subheader(f"Defaulter List — {active_cls['name']}")
+    st.subheader("⏰ Create Scheduled Reminder")
     st.caption(
-        f"Students strictly below {class_threshold}% overall attendance."
-        " Clicking Send Alert Emails dispatches separate Student (`Dear"
-        " {name}`) and Parent (`Dear Parent of {name}`) alerts."
+        "Set a reminder for a specific date and choose **Specific Class(es)**"
+        " or **Total Classes (All Classes)**. When that date arrives, a"
+        " notification email is sent to you (**"
+        + st.session_state.teacher_email
+        + "**) and reminder emails are sent to all students in the selected"
+        " class(es)."
     )
 
-    calc_count = (
-        int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0
-    )
-    if summary_df.empty or calc_count == 0:
-      st.info(
-          f"No marked attendance calculated for **{active_cls['name']}** yet."
-          " Drop marked attendance files in **Slot 01** first."
+    r_top1, r_top2 = st.columns([1.45, 1.0], vertical_alignment="bottom")
+    with r_top1:
+      rem_title = st.text_input(
+          "Reminder Title *",
+          placeholder="e.g., Internal Practical Exam / Project Submission",
+          key="slot6_rem_title",
       )
-    elif defaulters_df.empty:
-      st.success(
-          f"Zero defaulters in {active_cls['name']}! All students meet or"
-          f" exceed {class_threshold}%."
+    with r_top2:
+      rem_date = st.date_input(
+          "Reminder Date *",
+          value=date.today(),
+          key="slot6_rem_date",
+      )
+
+    rem_scope = st.radio(
+        "Target Class Scope",
+        options=["Specific Class(es)", "Total Classes (All Classes)"],
+        horizontal=True,
+        key="slot6_rem_scope",
+    )
+
+    if rem_scope == "Total Classes (All Classes)":
+      chosen_rem_cids = all_class_ids
+      total_rem_students = sum(
+          len(classes_map[cid].get("students") or []) for cid in chosen_rem_cids
+      )
+      st.info(
+          f"Applies to **Total Classes ({len(chosen_rem_cids)} class(es))**"
+          f" covering **{total_rem_students}** total student(s)."
       )
     else:
-      st.dataframe(
-          defaulters_df[
-              [
-                  "roll_no",
-                  "name",
-                  "email",
-                  "parent_email",
-                  "attendance",
-                  "shortfall",
-                  "recovery_classes",
-              ]
-          ],
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "roll_no": "Roll No",
-              "name": "Student Name",
-              "email": "Student Email",
-              "parent_email": "Parent Email",
-              "attendance": st.column_config.NumberColumn(
-                  "Overall %", format="%.1f%%"
-              ),
-              "shortfall": st.column_config.NumberColumn(
-                  "Shortfall %", format="%.1f%%"
-              ),
-              "recovery_classes": st.column_config.NumberColumn(
-                  "Est. Classes Needed", format="%d"
-              ),
-          },
+      chosen_rem_cids = st.multiselect(
+          "Choose Specific Class(es)",
+          options=all_class_ids,
+          default=[active_cls["id"]] if active_cls["id"] in all_class_ids else [],
+          format_func=lambda cid: (
+              f"{classes_map[cid]['name']}"
+              f" ({len(classes_map[cid].get('students') or [])} students)"
+          ),
+          key="slot6_rem_specific_classes",
+      )
+      spec_students = sum(
+          len(classes_map[cid].get("students") or [])
+          for cid in chosen_rem_cids
+          if cid in classes_map
+      )
+      st.info(
+          f"Applies to **{len(chosen_rem_cids)} selected class(es)** covering"
+          f" **{spec_students}** student(s)."
       )
 
-      d_col1, d_col2 = st.columns(2)
-      with d_col1:
-        st.download_button(
-            "⬇️ Download Defaulter List (CSV)",
-            data=defaulters_df[
-                [
-                    "roll_no",
-                    "name",
-                    "email",
-                    "parent_email",
-                    "attendance",
-                    "shortfall",
-                    "recovery_classes",
-                    "status",
-                ]
-            ]
-            .to_csv(index=False)
-            .encode("utf-8"),
-            file_name=(
-                f"defaulter_list_{active_cls['id']}_{date.today()}.csv"
-            ),
-            mime="text/csv",
-            key=f"download_defaulters_csv_btn_{active_cls['id']}",
-            use_container_width=True,
+    ed_s_col, ed_t_col = st.columns(2, gap="large")
+    with ed_s_col:
+      with st.container(border=True):
+        st.markdown("#### 🎓 Student Reminder Email (`Dear {name}`)")
+        st.caption(
+            "Placeholders: `{name}`, `{class_name}`, `{roll_no}`, `{title}`,"
+            " `{reminder_date}`"
         )
-      with d_col2:
-        if st.button(
-            "📧 Send Student & Parent Alerts to"
-            f" {len(defaulters_df)} Defaulter(s)",
-            type="primary",
-            key=f"send_defaulters_slot3_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
+        rem_stud_subj = st.text_input(
+            "Student Reminder Subject",
+            value="Reminder: {title} — {class_name} ({reminder_date})",
+            key="slot6_stud_subj",
+        )
+        rem_stud_body = st.text_area(
+            "Student Reminder Message",
+            value=(
+                "Dear {name},\n\n"
+                "This is an automated reminder for {class_name} (Roll No:"
+                " {roll_no}) regarding:\n"
+                "• Event / Task: {title}\n"
+                "• Scheduled Date: {reminder_date}\n\n"
+                "Please be prepared on time.\n\n"
+                "Regards,\nClass Teacher"
+            ),
+            height=165,
+            key="slot6_stud_body",
+        )
+
+    with ed_t_col:
+      with st.container(border=True):
+        st.markdown("#### 👩‍🏫 Teacher Notification Email")
+        st.caption(
+            "Placeholders: `{title}`, `{reminder_date}`, `{classes_summary}`,"
+            " `{student_count}`"
+        )
+        rem_teach_subj = st.text_input(
+            "Teacher Notification Subject",
+            value="Teacher Reminder Due: {title} ({reminder_date})",
+            key="slot6_teach_subj",
+        )
+        rem_teach_body = st.text_area(
+            "Teacher Notification Message",
+            value=(
+                "Hello Teacher,\n\n"
+                "Your scheduled reminder '{title}' for {classes_summary} has"
+                " arrived today ({reminder_date}).\n"
+                "Student reminder emails have been sent to {student_count}"
+                " student(s).\n\n"
+                "Regards,\nAttendFlow Studio"
+            ),
+            height=165,
+            key="slot6_teach_body",
+        )
+
+    if st.button(
+        "⏰ Save Scheduled Reminder",
+        type="primary",
+        key="slot6_save_rem_btn",
+        use_container_width=True,
+    ):
+      if not rem_title.strip():
+        st.warning("Please enter a Reminder Title.")
+      elif not chosen_rem_cids:
+        st.warning("Please select at least one class.")
+      elif not rem_stud_subj.strip() or not rem_stud_body.strip():
+        st.warning("Please enter Student Reminder Subject and Message.")
+      elif not rem_teach_subj.strip() or not rem_teach_body.strip():
+        st.warning("Please enter Teacher Notification Subject and Message.")
+      else:
+        rem_id = f"rem_{int(datetime.now().timestamp() * 1000)}"
+        new_rem = {
+            "id": rem_id,
+            "title": rem_title.strip(),
+            "reminder_date": str(rem_date),
+            "scope_mode": rem_scope,
+            "class_ids": list(chosen_rem_cids),
+            "class_names": (
+                "Total Classes ("
+                + ", ".join(classes_map[c]["name"] for c in chosen_rem_cids)
+                + ")"
+                if rem_scope == "Total Classes (All Classes)"
+                else ", ".join(classes_map[c]["name"] for c in chosen_rem_cids)
+            ),
+            "student_subject": rem_stud_subj.strip(),
+            "student_body": rem_stud_body.strip(),
+            "teacher_subject": rem_teach_subj.strip(),
+            "teacher_body": rem_teach_body.strip(),
+            "status": "Scheduled",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "sent_at": "",
+            "last_result": "Waiting for scheduled date",
+        }
+        st.session_state.scheduled_reminders.insert(0, new_rem)
+
+        # If scheduled date is today or earlier, dispatch immediately
+        if str(rem_date) <= str(date.today()):
           with st.spinner(
-              "Sending separate Student & Parent defaulter alerts..."
+              "Reminder date is today — notifying teacher & sending student"
+              " reminders..."
           ):
-            ok, fail, send_errs = dispatch_defaulter_emails(
-                defaulters_df,
-                trigger_label="Defaulter List Direct Alert",
-                class_obj=active_cls,
+            ok, fail, t_ok, errs = execute_reminder_dispatch(
+                new_rem, trigger_reason=f"Due Date ({rem_date})"
             )
-          st.success(f"Sent {ok} alert email(s), {fail} failed.")
-          for s_err in send_errs[:5]:
-            st.error(s_err)
+          new_rem["status"] = "Sent"
+          new_rem["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+          new_rem["last_result"] = (
+              f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
+              f" {ok}, Failed: {fail}"
+          )
+          save_persistent_data()
+          st.success(
+              f"Reminder '{rem_title.strip()}' triggered immediately! Teacher"
+              f" notified: {'Yes' if t_ok else 'No'} • Sent {ok} student"
+              f" reminder(s) ({fail} failed)."
+          )
+          for e in errs[:5]:
+            st.warning(e)
+        else:
+          save_persistent_data()
+          st.success(
+              f"Scheduled reminder '{rem_title.strip()}' for **{rem_date}**"
+              f" ({new_rem['class_names']})."
+          )
+        st.rerun()
+
+  with st.container(border=True):
+    hdr_c1, hdr_c2 = st.columns([2.5, 1.1], vertical_alignment="center")
+    with hdr_c1:
+      st.subheader("📋 Scheduled & Sent Reminders")
+    with hdr_c2:
+      if st.button(
+          "🔄 Check Due Reminders Now",
+          key="slot6_check_due_now_btn",
+          use_container_width=True,
+      ):
+        triggered_msgs = process_due_scheduled_reminders()
+        if triggered_msgs:
+          for m in triggered_msgs:
+            st.success(m)
+        else:
+          st.info("No reminders due today or earlier.")
+
+    reminders_list = [
+        r
+        for r in st.session_state.get("scheduled_reminders", [])
+        if isinstance(r, dict)
+    ]
+
+    if not reminders_list:
+      st.info(
+          "No reminders scheduled yet. Use the form above to schedule a"
+          " reminder for a specific date."
+      )
+    else:
+      rem_df = pd.DataFrame([
+          {
+              "Reminder Date": r.get("reminder_date", ""),
+              "Title": r.get("title", ""),
+              "Scope": r.get("scope_mode", ""),
+              "Target Classes": r.get("class_names", ""),
+              "Status": r.get("status", "Scheduled"),
+              "Delivery Summary": r.get("last_result", ""),
+          }
+          for r in reminders_list
+      ])
+      st.dataframe(rem_df, use_container_width=True, hide_index=True)
+
+      st.divider()
+      st.caption("Manage Individual Reminders (Send Now or Delete):")
+      for idx, r_item in enumerate(reminders_list):
+        rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
+        with rc1:
+          badge_icon = "✅" if r_item.get("status") == "Sent" else "⏳"
+          st.markdown(
+              f"{badge_icon} **{r_item.get('title', 'Reminder')}** — Date:"
+              f" `{r_item.get('reminder_date', '')}` •"
+              f" *{r_item.get('class_names', '')}* ({r_item.get('status', 'Scheduled')})"
+          )
+        with rc2:
+          if st.button(
+              "📨 Send Now",
+              key=f"slot6_send_now_{r_item.get('id', idx)}",
+              use_container_width=True,
+          ):
+            with st.spinner("Sending teacher notification & student reminders..."):
+              ok, fail, t_ok, errs = execute_reminder_dispatch(
+                  r_item, trigger_reason="Manual Reminder Trigger"
+              )
+            r_item["status"] = "Sent"
+            r_item["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            r_item["last_result"] = (
+                f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
+                f" {ok}, Failed: {fail}"
+            )
+            save_persistent_data()
+            st.success(
+                f"Sent '{r_item.get('title')}' — Teacher notified:"
+                f" {'Yes' if t_ok else 'No'} • Students sent: {ok} ({fail}"
+                " failed)."
+            )
+            for e in errs[:5]:
+              st.warning(e)
+            st.rerun()
+        with rc3:
+          if st.button(
+              "🗑️ Delete",
+              key=f"slot6_del_rem_{r_item.get('id', idx)}",
+              use_container_width=True,
+          ):
+            st.session_state.scheduled_reminders.pop(idx)
+            save_persistent_data()
+            st.rerun()
 
 # ------------------------------------------
 # SLOT 04: TRACE EMAILS
@@ -3731,283 +3911,103 @@ elif st.session_state.current_view == "slot_5":
         st.info(f"No students added to {active_cls['name']} yet.")
 
 # ------------------------------------------
-# SLOT 06: SCHEDULED REMINDERS
+# SLOT 06: DEFAULTER LIST
 # ------------------------------------------
-elif st.session_state.current_view == "slot_6":
-  classes_map: dict[str, dict] = st.session_state.classes
-  all_class_ids = list(classes_map.keys())
-
+elif st.session_state.current_view == "slot_3":
   with st.container(border=True):
-    st.subheader("⏰ Create Scheduled Reminder")
+    st.subheader(f"Defaulter List — {active_cls['name']}")
     st.caption(
-        "Set a reminder for a specific date and choose **Specific Class(es)**"
-        " or **Total Classes (All Classes)**. When that date arrives, a"
-        " notification email is sent to you (**"
-        + st.session_state.teacher_email
-        + "**) and reminder emails are sent to all students in the selected"
-        " class(es)."
+        f"Students strictly below {class_threshold}% overall attendance."
+        " Clicking Send Alert Emails dispatches separate Student (`Dear"
+        " {name}`) and Parent (`Dear Parent of {name}`) alerts."
     )
 
-    r_top1, r_top2 = st.columns([1.45, 1.0], vertical_alignment="bottom")
-    with r_top1:
-      rem_title = st.text_input(
-          "Reminder Title *",
-          placeholder="e.g., Internal Practical Exam / Project Submission",
-          key="slot6_rem_title",
-      )
-    with r_top2:
-      rem_date = st.date_input(
-          "Reminder Date *",
-          value=date.today(),
-          key="slot6_rem_date",
-      )
-
-    rem_scope = st.radio(
-        "Target Class Scope",
-        options=["Specific Class(es)", "Total Classes (All Classes)"],
-        horizontal=True,
-        key="slot6_rem_scope",
+    calc_count = (
+        int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0
     )
-
-    if rem_scope == "Total Classes (All Classes)":
-      chosen_rem_cids = all_class_ids
-      total_rem_students = sum(
-          len(classes_map[cid].get("students") or []) for cid in chosen_rem_cids
-      )
+    if summary_df.empty or calc_count == 0:
       st.info(
-          f"Applies to **Total Classes ({len(chosen_rem_cids)} class(es))**"
-          f" covering **{total_rem_students}** total student(s)."
+          f"No marked attendance calculated for **{active_cls['name']}** yet."
+          " Drop marked attendance files in **Slot 01** first."
+      )
+    elif defaulters_df.empty:
+      st.success(
+          f"Zero defaulters in {active_cls['name']}! All students meet or"
+          f" exceed {class_threshold}%."
       )
     else:
-      chosen_rem_cids = st.multiselect(
-          "Choose Specific Class(es)",
-          options=all_class_ids,
-          default=[active_cls["id"]] if active_cls["id"] in all_class_ids else [],
-          format_func=lambda cid: (
-              f"{classes_map[cid]['name']}"
-              f" ({len(classes_map[cid].get('students') or [])} students)"
-          ),
-          key="slot6_rem_specific_classes",
-      )
-      spec_students = sum(
-          len(classes_map[cid].get("students") or [])
-          for cid in chosen_rem_cids
-          if cid in classes_map
-      )
-      st.info(
-          f"Applies to **{len(chosen_rem_cids)} selected class(es)** covering"
-          f" **{spec_students}** student(s)."
-      )
-
-    ed_s_col, ed_t_col = st.columns(2, gap="large")
-    with ed_s_col:
-      with st.container(border=True):
-        st.markdown("#### 🎓 Student Reminder Email (`Dear {name}`)")
-        st.caption(
-            "Placeholders: `{name}`, `{class_name}`, `{roll_no}`, `{title}`,"
-            " `{reminder_date}`"
-        )
-        rem_stud_subj = st.text_input(
-            "Student Reminder Subject",
-            value="Reminder: {title} — {class_name} ({reminder_date})",
-            key="slot6_stud_subj",
-        )
-        rem_stud_body = st.text_area(
-            "Student Reminder Message",
-            value=(
-                "Dear {name},\n\n"
-                "This is an automated reminder for {class_name} (Roll No:"
-                " {roll_no}) regarding:\n"
-                "• Event / Task: {title}\n"
-                "• Scheduled Date: {reminder_date}\n\n"
-                "Please be prepared on time.\n\n"
-                "Regards,\nClass Teacher"
-            ),
-            height=165,
-            key="slot6_stud_body",
-        )
-
-    with ed_t_col:
-      with st.container(border=True):
-        st.markdown("#### 👩‍🏫 Teacher Notification Email")
-        st.caption(
-            "Placeholders: `{title}`, `{reminder_date}`, `{classes_summary}`,"
-            " `{student_count}`"
-        )
-        rem_teach_subj = st.text_input(
-            "Teacher Notification Subject",
-            value="Teacher Reminder Due: {title} ({reminder_date})",
-            key="slot6_teach_subj",
-        )
-        rem_teach_body = st.text_area(
-            "Teacher Notification Message",
-            value=(
-                "Hello Teacher,\n\n"
-                "Your scheduled reminder '{title}' for {classes_summary} has"
-                " arrived today ({reminder_date}).\n"
-                "Student reminder emails have been sent to {student_count}"
-                " student(s).\n\n"
-                "Regards,\nAttendFlow Studio"
-            ),
-            height=165,
-            key="slot6_teach_body",
-        )
-
-    if st.button(
-        "⏰ Save Scheduled Reminder",
-        type="primary",
-        key="slot6_save_rem_btn",
-        use_container_width=True,
-    ):
-      if not rem_title.strip():
-        st.warning("Please enter a Reminder Title.")
-      elif not chosen_rem_cids:
-        st.warning("Please select at least one class.")
-      elif not rem_stud_subj.strip() or not rem_stud_body.strip():
-        st.warning("Please enter Student Reminder Subject and Message.")
-      elif not rem_teach_subj.strip() or not rem_teach_body.strip():
-        st.warning("Please enter Teacher Notification Subject and Message.")
-      else:
-        rem_id = f"rem_{int(datetime.now().timestamp() * 1000)}"
-        new_rem = {
-            "id": rem_id,
-            "title": rem_title.strip(),
-            "reminder_date": str(rem_date),
-            "scope_mode": rem_scope,
-            "class_ids": list(chosen_rem_cids),
-            "class_names": (
-                "Total Classes ("
-                + ", ".join(classes_map[c]["name"] for c in chosen_rem_cids)
-                + ")"
-                if rem_scope == "Total Classes (All Classes)"
-                else ", ".join(classes_map[c]["name"] for c in chosen_rem_cids)
-            ),
-            "student_subject": rem_stud_subj.strip(),
-            "student_body": rem_stud_body.strip(),
-            "teacher_subject": rem_teach_subj.strip(),
-            "teacher_body": rem_teach_body.strip(),
-            "status": "Scheduled",
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "sent_at": "",
-            "last_result": "Waiting for scheduled date",
-        }
-        st.session_state.scheduled_reminders.insert(0, new_rem)
-
-        # If scheduled date is today or earlier, dispatch immediately
-        if str(rem_date) <= str(date.today()):
-          with st.spinner(
-              "Reminder date is today — notifying teacher & sending student"
-              " reminders..."
-          ):
-            ok, fail, t_ok, errs = execute_reminder_dispatch(
-                new_rem, trigger_reason=f"Due Date ({rem_date})"
-            )
-          new_rem["status"] = "Sent"
-          new_rem["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-          new_rem["last_result"] = (
-              f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
-              f" {ok}, Failed: {fail}"
-          )
-          save_persistent_data()
-          st.success(
-              f"Reminder '{rem_title.strip()}' triggered immediately! Teacher"
-              f" notified: {'Yes' if t_ok else 'No'} • Sent {ok} student"
-              f" reminder(s) ({fail} failed)."
-          )
-          for e in errs[:5]:
-            st.warning(e)
-        else:
-          save_persistent_data()
-          st.success(
-              f"Scheduled reminder '{rem_title.strip()}' for **{rem_date}**"
-              f" ({new_rem['class_names']})."
-          )
-        st.rerun()
-
-  with st.container(border=True):
-    hdr_c1, hdr_c2 = st.columns([2.5, 1.1], vertical_alignment="center")
-    with hdr_c1:
-      st.subheader("📋 Scheduled & Sent Reminders")
-    with hdr_c2:
-      if st.button(
-          "🔄 Check Due Reminders Now",
-          key="slot6_check_due_now_btn",
+      st.dataframe(
+          defaulters_df[
+              [
+                  "roll_no",
+                  "name",
+                  "email",
+                  "parent_email",
+                  "attendance",
+                  "shortfall",
+                  "recovery_classes",
+              ]
+          ],
           use_container_width=True,
-      ):
-        triggered_msgs = process_due_scheduled_reminders()
-        if triggered_msgs:
-          for m in triggered_msgs:
-            st.success(m)
-        else:
-          st.info("No reminders due today or earlier.")
-
-    reminders_list = [
-        r
-        for r in st.session_state.get("scheduled_reminders", [])
-        if isinstance(r, dict)
-    ]
-
-    if not reminders_list:
-      st.info(
-          "No reminders scheduled yet. Use the form above to schedule a"
-          " reminder for a specific date."
+          hide_index=True,
+          column_config={
+              "roll_no": "Roll No",
+              "name": "Student Name",
+              "email": "Student Email",
+              "parent_email": "Parent Email",
+              "attendance": st.column_config.NumberColumn(
+                  "Overall %", format="%.1f%%"
+              ),
+              "shortfall": st.column_config.NumberColumn(
+                  "Shortfall %", format="%.1f%%"
+              ),
+              "recovery_classes": st.column_config.NumberColumn(
+                  "Est. Classes Needed", format="%d"
+              ),
+          },
       )
-    else:
-      rem_df = pd.DataFrame([
-          {
-              "Reminder Date": r.get("reminder_date", ""),
-              "Title": r.get("title", ""),
-              "Scope": r.get("scope_mode", ""),
-              "Target Classes": r.get("class_names", ""),
-              "Status": r.get("status", "Scheduled"),
-              "Delivery Summary": r.get("last_result", ""),
-          }
-          for r in reminders_list
-      ])
-      st.dataframe(rem_df, use_container_width=True, hide_index=True)
 
-      st.divider()
-      st.caption("Manage Individual Reminders (Send Now or Delete):")
-      for idx, r_item in enumerate(reminders_list):
-        rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
-        with rc1:
-          badge_icon = "✅" if r_item.get("status") == "Sent" else "⏳"
-          st.markdown(
-              f"{badge_icon} **{r_item.get('title', 'Reminder')}** — Date:"
-              f" `{r_item.get('reminder_date', '')}` •"
-              f" *{r_item.get('class_names', '')}* ({r_item.get('status', 'Scheduled')})"
-          )
-        with rc2:
-          if st.button(
-              "📨 Send Now",
-              key=f"slot6_send_now_{r_item.get('id', idx)}",
-              use_container_width=True,
+      d_col1, d_col2 = st.columns(2)
+      with d_col1:
+        st.download_button(
+            "⬇️ Download Defaulter List (CSV)",
+            data=defaulters_df[
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "parent_email",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                    "status",
+                ]
+            ]
+            .to_csv(index=False)
+            .encode("utf-8"),
+            file_name=(
+                f"defaulter_list_{active_cls['id']}_{date.today()}.csv"
+            ),
+            mime="text/csv",
+            key=f"download_defaulters_csv_btn_{active_cls['id']}",
+            use_container_width=True,
+        )
+      with d_col2:
+        if st.button(
+            "📧 Send Student & Parent Alerts to"
+            f" {len(defaulters_df)} Defaulter(s)",
+            type="primary",
+            key=f"send_defaulters_slot3_btn_{active_cls['id']}",
+            use_container_width=True,
+        ):
+          with st.spinner(
+              "Sending separate Student & Parent defaulter alerts..."
           ):
-            with st.spinner("Sending teacher notification & student reminders..."):
-              ok, fail, t_ok, errs = execute_reminder_dispatch(
-                  r_item, trigger_reason="Manual Reminder Trigger"
-              )
-            r_item["status"] = "Sent"
-            r_item["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            r_item["last_result"] = (
-                f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
-                f" {ok}, Failed: {fail}"
+            ok, fail, send_errs = dispatch_defaulter_emails(
+                defaulters_df,
+                trigger_label="Defaulter List Direct Alert",
+                class_obj=active_cls,
             )
-            save_persistent_data()
-            st.success(
-                f"Sent '{r_item.get('title')}' — Teacher notified:"
-                f" {'Yes' if t_ok else 'No'} • Students sent: {ok} ({fail}"
-                " failed)."
-            )
-            for e in errs[:5]:
-              st.warning(e)
-            st.rerun()
-        with rc3:
-          if st.button(
-              "🗑️ Delete",
-              key=f"slot6_del_rem_{r_item.get('id', idx)}",
-              use_container_width=True,
-          ):
-            st.session_state.scheduled_reminders.pop(idx)
-            save_persistent_data()
-            st.rerun()
+          st.success(f"Sent {ok} alert email(s), {fail} failed.")
+          for s_err in send_errs[:5]:
+            st.error(s_err)
