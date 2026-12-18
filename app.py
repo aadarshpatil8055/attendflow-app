@@ -41,6 +41,30 @@ DEFAULT_PARENT_ALERT_BODY = (
     "Regards,\nClass Teacher"
 )
 
+DEFAULT_SUBJECT_STUDENT_ALERT_SUBJECT = (
+    "Low {subject_name} Attendance ({class_name}): {name}"
+)
+DEFAULT_SUBJECT_STUDENT_ALERT_BODY = (
+    "Dear {name},\n\n"
+    "This is a reminder for {class_name} (Roll No: {roll_no}) that your"
+    " {subject_name} attendance is currently {attendance}%, which is below"
+    " the required {threshold}% limit as of {date}.\n"
+    "Please attend upcoming {subject_name} classes regularly.\n\n"
+    "Regards,\nClass Teacher"
+)
+
+DEFAULT_SUBJECT_PARENT_ALERT_SUBJECT = (
+    "Low {subject_name} Attendance Alert ({class_name}): {name}"
+)
+DEFAULT_SUBJECT_PARENT_ALERT_BODY = (
+    "Dear Parent of {name},\n\n"
+    "This is to inform you that {name} ({class_name}, Roll No: {roll_no})"
+    " currently has {attendance}% attendance in {subject_name}, which is below"
+    " the required {threshold}% attendance limit as of {date}.\n"
+    "Please ensure regular attendance.\n\n"
+    "Regards,\nClass Teacher"
+)
+
 DEFAULT_SUBJECTS_BY_CLASS = {
     "class_1": ["Math", "Science", "English"],
     "class_2": ["Physics", "Chemistry", "Calculus"],
@@ -270,8 +294,8 @@ SLOTS_CONFIG = [
         "title": "Subject Performance & Defaulters",
         "summary": (
             "Manage per-class subjects, upload subject attendance files using"
-            " the same attendance calculation rules, and click any subject"
-            " circle icon to view that subject's defaulters."
+            " the same attendance calculation rules, click any subject circle"
+            " icon to view defaulters, and send subject defaulter alerts."
         ),
         "points": [
             (
@@ -282,11 +306,11 @@ SLOTS_CONFIG = [
             (
                 "Calculates subject attendance % using the same P/A,"
                 " present_days/total_days, or percentage logic as overall"
-                " attendance."
+                " attendance, and supports Clear % for the active subject."
             ),
             (
                 "Click any subject circle icon to inspect subject-specific"
-                " defaulters, shortfall %, recovery classes, and export CSV."
+                " defaulters, export CSV, or email subject defaulters directly."
             ),
         ],
     },
@@ -788,6 +812,9 @@ def build_workspace_payload(email_key: str) -> dict:
       "alert_include_student": bool(
           st.session_state.get("alert_include_student", True)
       ),
+      "slot7_include_parent_alert": bool(
+          st.session_state.get("slot7_include_parent_alert", True)
+      ),
       "student_subject_template": str(
           st.session_state.get(
               "student_subject_template",
@@ -810,6 +837,30 @@ def build_workspace_payload(email_key: str) -> dict:
           st.session_state.get(
               "body_template",
               DEFAULT_PARENT_ALERT_BODY,
+          )
+      ),
+      "subject_student_subject_template": str(
+          st.session_state.get(
+              "subject_student_subject_template",
+              DEFAULT_SUBJECT_STUDENT_ALERT_SUBJECT,
+          )
+      ),
+      "subject_student_body_template": str(
+          st.session_state.get(
+              "subject_student_body_template",
+              DEFAULT_SUBJECT_STUDENT_ALERT_BODY,
+          )
+      ),
+      "subject_parent_subject_template": str(
+          st.session_state.get(
+              "subject_parent_subject_template",
+              DEFAULT_SUBJECT_PARENT_ALERT_SUBJECT,
+          )
+      ),
+      "subject_parent_body_template": str(
+          st.session_state.get(
+              "subject_parent_body_template",
+              DEFAULT_SUBJECT_PARENT_ALERT_BODY,
           )
       ),
       "scheduled_reminders": st.session_state.get("scheduled_reminders", []),
@@ -855,6 +906,9 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   st.session_state.alert_include_student = bool(
       data.get("alert_include_student", True)
   )
+  st.session_state.slot7_include_parent_alert = bool(
+      data.get("slot7_include_parent_alert", True)
+  )
   st.session_state.student_subject_template = str(
       data.get("student_subject_template") or DEFAULT_STUDENT_ALERT_SUBJECT
   )
@@ -866,6 +920,22 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   )
   st.session_state.body_template = str(
       data.get("body_template") or DEFAULT_PARENT_ALERT_BODY
+  )
+  st.session_state.subject_student_subject_template = str(
+      data.get("subject_student_subject_template")
+      or DEFAULT_SUBJECT_STUDENT_ALERT_SUBJECT
+  )
+  st.session_state.subject_student_body_template = str(
+      data.get("subject_student_body_template")
+      or DEFAULT_SUBJECT_STUDENT_ALERT_BODY
+  )
+  st.session_state.subject_parent_subject_template = str(
+      data.get("subject_parent_subject_template")
+      or DEFAULT_SUBJECT_PARENT_ALERT_SUBJECT
+  )
+  st.session_state.subject_parent_body_template = str(
+      data.get("subject_parent_body_template")
+      or DEFAULT_SUBJECT_PARENT_ALERT_BODY
   )
   raw_rems = data.get("scheduled_reminders")
   st.session_state.scheduled_reminders = (
@@ -957,6 +1027,28 @@ def clear_active_class_percentages() -> None:
   )
 
 
+def clear_subject_attendance(class_obj: dict, subject_name: str) -> None:
+  clean_subj = normalize_subject_name(subject_name)
+  if not clean_subj:
+    return
+  preserved_name = str(class_obj.get("name", "Class")).strip()
+  for s in class_obj.get("students", []):
+    if isinstance(s, dict) and isinstance(s.get("subjects"), dict):
+      keys_to_drop = [
+          k
+          for k in s["subjects"].keys()
+          if normalize_subject_name(k).lower() == clean_subj.lower()
+      ]
+      for kd in keys_to_drop:
+        del s["subjects"][kd]
+  save_persistent_data()
+  st.session_state.last_banner_msg = (
+      f"Cleared calculated attendance for [{preserved_name} • {clean_subj}] at"
+      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and other"
+      " subjects kept."
+  )
+
+
 def verify_gmail_login(sender_email: str, app_password: str) -> None:
   cleaned_pw = normalize_app_password(app_password)
   with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
@@ -971,6 +1063,7 @@ def render_message_text(
     threshold: int,
     class_name: str,
     roll_no: str = "",
+    subject_name: str = "",
 ) -> str:
   values = {
       "name": str(student_name),
@@ -979,6 +1072,7 @@ def render_message_text(
       "date": str(date.today()),
       "class_name": str(class_name),
       "roll_no": str(roll_no),
+      "subject_name": str(subject_name),
   }
   out = str(template_str)
   for k, v in values.items():
@@ -1589,7 +1683,9 @@ def calculate_subject_attendance_from_files(
   return files_processed, updated_students, errors
 
 
-def add_subject_to_class(class_obj: dict, raw_subject_name: str) -> tuple[bool, str]:
+def add_subject_to_class(
+    class_obj: dict, raw_subject_name: str
+) -> tuple[bool, str]:
   clean_subj = normalize_subject_name(raw_subject_name)
   if not clean_subj:
     return False, "Enter a subject name first."
@@ -1599,12 +1695,17 @@ def add_subject_to_class(class_obj: dict, raw_subject_name: str) -> tuple[bool, 
       None,
   )
   if existing_match:
-    return False, f"Subject '{existing_match}' already exists in {class_obj['name']}."
+    return (
+        False,
+        f"Subject '{existing_match}' already exists in {class_obj['name']}.",
+    )
   subjects.append(clean_subj)
   return True, f"Added subject '{clean_subj}' to {class_obj['name']}."
 
 
-def delete_subject_from_class(class_obj: dict, subject_name: str) -> tuple[bool, str]:
+def delete_subject_from_class(
+    class_obj: dict, subject_name: str
+) -> tuple[bool, str]:
   clean_subj = normalize_subject_name(subject_name)
   subjects = class_obj.setdefault("subjects", [])
   kept = [s for s in subjects if str(s).strip().lower() != clean_subj.lower()]
@@ -1646,9 +1747,21 @@ def compute_subject_summary(
         matched_entry = v
         break
 
-    has_att = bool(matched_entry.get("has_attendance", False)) if matched_entry else False
-    pres_u = float(matched_entry.get("present_units", 0.0) or 0.0) if matched_entry else 0.0
-    tot_u = float(matched_entry.get("total_units", 0.0) or 0.0) if matched_entry else 0.0
+    has_att = (
+        bool(matched_entry.get("has_attendance", False))
+        if matched_entry
+        else False
+    )
+    pres_u = (
+        float(matched_entry.get("present_units", 0.0) or 0.0)
+        if matched_entry
+        else 0.0
+    )
+    tot_u = (
+        float(matched_entry.get("total_units", 0.0) or 0.0)
+        if matched_entry
+        else 0.0
+    )
     pct = (
         round(float(matched_entry.get("attendance_pct", 0.0) or 0.0), 1)
         if has_att
@@ -1722,6 +1835,8 @@ def init_state() -> None:
     st.session_state.active_class_id = "class_1"
   if "slot7_selected_subject" not in st.session_state:
     st.session_state.slot7_selected_subject = ""
+  if "slot7_include_parent_alert" not in st.session_state:
+    st.session_state.slot7_include_parent_alert = True
   if "auto_send_on_upload" not in st.session_state:
     st.session_state.auto_send_on_upload = True
   if "alert_include_student" not in st.session_state:
@@ -1736,6 +1851,22 @@ def init_state() -> None:
     st.session_state.subject_template = DEFAULT_PARENT_ALERT_SUBJECT
   if "body_template" not in st.session_state:
     st.session_state.body_template = DEFAULT_PARENT_ALERT_BODY
+  if "subject_student_subject_template" not in st.session_state:
+    st.session_state.subject_student_subject_template = (
+        DEFAULT_SUBJECT_STUDENT_ALERT_SUBJECT
+    )
+  if "subject_student_body_template" not in st.session_state:
+    st.session_state.subject_student_body_template = (
+        DEFAULT_SUBJECT_STUDENT_ALERT_BODY
+    )
+  if "subject_parent_subject_template" not in st.session_state:
+    st.session_state.subject_parent_subject_template = (
+        DEFAULT_SUBJECT_PARENT_ALERT_SUBJECT
+    )
+  if "subject_parent_body_template" not in st.session_state:
+    st.session_state.subject_parent_body_template = (
+        DEFAULT_SUBJECT_PARENT_ALERT_BODY
+    )
   if "scheduled_reminders" not in st.session_state:
     st.session_state.scheduled_reminders = []
   if "dispatch_history" not in st.session_state:
@@ -1959,6 +2090,157 @@ def dispatch_defaulter_emails(
           "class_name": class_name,
           "date": today_str,
           "trigger": f"{trigger_label} [{mode_tag}]{err_note}",
+          "cutoff": f"{threshold}%",
+          "sent": int(sent_ok),
+          "failed": int(sent_fail),
+          "recipients": ", ".join(sent_names) if sent_names else "None",
+      },
+  )
+  save_persistent_data()
+  return sent_ok, sent_fail, errors
+
+
+def dispatch_subject_defaulter_emails(
+    defaulters_df: pd.DataFrame,
+    subject_name: str,
+    class_obj: dict,
+    include_parent: bool,
+    student_subj_tpl: str,
+    student_body_tpl: str,
+    parent_subj_tpl: str,
+    parent_body_tpl: str,
+) -> tuple[int, int, list[str]]:
+  """Sends subject-specific low-attendance emails to defaulters' Student Email
+  and optionally to Parent Email."""
+  sent_ok = 0
+  sent_fail = 0
+  sent_names = []
+  errors: list[str] = []
+  threshold = int(class_obj.get("threshold", 75))
+  class_name = str(class_obj.get("name", "Class"))
+  clean_subj = normalize_subject_name(subject_name)
+  today_str = str(date.today())
+
+  sender_email = str(st.session_state.get("teacher_email", "")).strip()
+  app_password = normalize_app_password(
+      st.session_state.get("teacher_app_password", "")
+  )
+
+  if not sender_email or not app_password:
+    return (
+        0,
+        len(defaulters_df),
+        [
+            "Missing Teacher Gmail or saved 16-character Gmail App Password."
+            " Open the App Password Manager above to update it."
+        ],
+    )
+
+  try:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as smtp:
+      smtp.starttls()
+      smtp.login(sender_email, app_password)
+
+      for _, student in defaulters_df.iterrows():
+        s_name = str(student.get("name", "Student")).strip()
+        s_roll = str(student.get("roll_no", "")).strip()
+        s_email = str(student.get("email") or "").strip()
+        p_email = str(student.get("parent_email") or "").strip()
+        s_att = float(student.get("attendance", 0.0))
+
+        if is_valid_email(s_email):
+          try:
+            s_subj = render_message_text(
+                student_subj_tpl,
+                s_name,
+                s_att,
+                threshold,
+                class_name,
+                s_roll,
+                subject_name=clean_subj,
+            )
+            s_body = render_message_text(
+                student_body_tpl,
+                s_name,
+                s_att,
+                threshold,
+                class_name,
+                s_roll,
+                subject_name=clean_subj,
+            )
+            msg_s = EmailMessage()
+            msg_s["Subject"] = s_subj
+            msg_s["From"] = sender_email
+            msg_s["To"] = s_email
+            msg_s.set_content(s_body)
+            smtp.send_message(msg_s)
+            sent_ok += 1
+            sent_names.append(
+                f"{s_name} [Student: {s_email}, {clean_subj} {s_att}%]"
+            )
+          except Exception as exc:
+            sent_fail += 1
+            errors.append(f"{s_name} [Student {s_email}]: {exc}")
+        else:
+          sent_fail += 1
+          errors.append(
+              f"{s_name} (Roll {s_roll}): missing or invalid Student Email"
+          )
+
+        if include_parent:
+          if is_valid_email(p_email):
+            try:
+              p_subj = render_message_text(
+                  parent_subj_tpl,
+                  s_name,
+                  s_att,
+                  threshold,
+                  class_name,
+                  s_roll,
+                  subject_name=clean_subj,
+              )
+              p_body = render_message_text(
+                  parent_body_tpl,
+                  s_name,
+                  s_att,
+                  threshold,
+                  class_name,
+                  s_roll,
+                  subject_name=clean_subj,
+              )
+              msg_p = EmailMessage()
+              msg_p["Subject"] = p_subj
+              msg_p["From"] = sender_email
+              msg_p["To"] = p_email
+              msg_p.set_content(p_body)
+              smtp.send_message(msg_p)
+              sent_ok += 1
+              sent_names.append(
+                  f"{s_name} [Parent: {p_email}, {clean_subj} {s_att}%]"
+              )
+            except Exception as exc:
+              sent_fail += 1
+              errors.append(f"{s_name} [Parent {p_email}]: {exc}")
+          else:
+            sent_fail += 1
+            errors.append(
+                f"{s_name} (Roll {s_roll}): missing or invalid Parent Email"
+            )
+  except Exception as smtp_exc:
+    return 0, len(defaulters_df), [f"Gmail SMTP error: {smtp_exc}"]
+
+  mode_tag = "Student + Parent" if include_parent else "Student Only"
+  err_note = f" | Errors: {'; '.join(errors[:2])}" if errors else ""
+  st.session_state.dispatch_history.insert(
+      0,
+      {
+          "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+          "mail_type": "Attendance Alert",
+          "class_name": class_name,
+          "date": today_str,
+          "trigger": (
+              f"Subject Defaulter Alert ({clean_subj}) [{mode_tag}]{err_note}"
+          ),
           "cutoff": f"{threshold}%",
           "sent": int(sent_ok),
           "failed": int(sent_fail),
@@ -2703,8 +2985,8 @@ if not st.session_state.logged_in:
                     01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Subject Performance • 05 Trace Emails • 06 Student Info • 07 Defaulter List.
                 </div>
                 <div class="login-feature-item">
-                    <strong>Subject Circle Defaulter Inspector</strong>
-                    Add or remove subjects per class, upload subject attendance files, and click any subject circle icon to see that subject's defaulters.
+                    <strong>Subject Circle Defaulter Inspector &amp; Mailer</strong>
+                    Add or remove subjects per class, upload subject attendance files, click any subject circle icon to view defaulters, and email alerts directly.
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #99f6e4;">
@@ -3120,7 +3402,15 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
 
 with nav_cols[8]:
   if st.button("Clear %", key="sp_clear_pct_btn", use_container_width=True):
-    clear_active_class_percentages()
+    if (
+        st.session_state.current_view == "slot_7"
+        and st.session_state.get("slot7_selected_subject")
+    ):
+      clear_subject_attendance(
+          active_cls, st.session_state.slot7_selected_subject
+      )
+    else:
+      clear_active_class_percentages()
     st.rerun()
 
 with nav_cols[9]:
@@ -4160,7 +4450,9 @@ elif st.session_state.current_view == "slot_7":
               class_students, s_name, threshold=class_threshold
           )
           s_defs = (
-              s_df[s_df["status"] == "Defaulter"] if not s_df.empty else pd.DataFrame()
+              s_df[s_df["status"] == "Defaulter"]
+              if not s_df.empty
+              else pd.DataFrame()
           )
           s_calc = int(s_df["has_attendance"].sum()) if not s_df.empty else 0
           is_selected = (
@@ -4218,14 +4510,26 @@ elif st.session_state.current_view == "slot_7":
           key=f"slot7_subj_uploader_{active_cls['id']}_{active_subject}",
       )
 
-      if st.button(
-          f"Calculate {active_subject} Attendance"
-          f" ({len(subj_up_files or [])} File(s))",
-          type="primary",
-          key=f"slot7_calc_subj_btn_{active_cls['id']}_{active_subject}",
-          disabled=(not subj_up_files),
-          use_container_width=True,
-      ):
+      btn_calc_col, btn_clr_col = st.columns([2.2, 1.0])
+      with btn_calc_col:
+        calc_clicked = st.button(
+            f"Calculate {active_subject} Attendance"
+            f" ({len(subj_up_files or [])} File(s))",
+            type="primary",
+            key=f"slot7_calc_subj_btn_{active_cls['id']}_{active_subject}",
+            disabled=(not subj_up_files),
+            use_container_width=True,
+        )
+      with btn_clr_col:
+        if st.button(
+            f"Clear {active_subject} %",
+            key=f"slot7_clear_subj_btn_{active_cls['id']}_{active_subject}",
+            use_container_width=True,
+        ):
+          clear_subject_attendance(active_cls, active_subject)
+          st.rerun()
+
+      if calc_clicked:
         f_ok, s_ok, s_errs = calculate_subject_attendance_from_files(
             active_cls, active_subject, list(subj_up_files or [])
         )
@@ -4311,31 +4615,106 @@ elif st.session_state.current_view == "slot_7":
             },
         )
 
-        st.download_button(
-            f"Download {active_subject} Defaulters (CSV)",
-            data=subj_defaulters_df[
-                [
-                    "roll_no",
-                    "name",
-                    "email",
-                    "parent_email",
-                    "present_units",
-                    "total_units",
-                    "attendance",
-                    "shortfall",
-                    "recovery_classes",
-                    "status",
-                ]
-            ]
-            .to_csv(index=False)
-            .encode("utf-8"),
-            file_name=(
-                f"{active_cls['id']}_{active_subject.lower().replace(' ', '_')}_defaulters_{date.today()}.csv"
-            ),
-            mime="text/csv",
-            key=f"slot7_dl_defs_{active_cls['id']}_{active_subject}",
-            use_container_width=True,
+        inc_par_subj = st.checkbox(
+            "Also send separate Parent Email ('Dear Parent of {name}') for"
+            f" {active_subject} defaulters",
+            value=bool(st.session_state.slot7_include_parent_alert),
+            key=f"slot7_inc_parent_chk_{active_cls['id']}_{active_subject}",
         )
+        if inc_par_subj != st.session_state.slot7_include_parent_alert:
+          st.session_state.slot7_include_parent_alert = inc_par_subj
+          save_persistent_data()
+
+        with st.expander(
+            f"Edit {active_subject} Defaulter Email Templates", expanded=False
+        ):
+          st.caption(
+              "Placeholders: `{name}`, `{subject_name}`, `{class_name}`,"
+              " `{roll_no}`, `{attendance}`, `{threshold}`, `{date}`."
+          )
+          et1, et2 = st.columns(2, gap="large")
+          with et1:
+            s7_stud_subj = st.text_input(
+                "Student Subject",
+                value=st.session_state.subject_student_subject_template,
+                key=f"slot7_stud_subj_{active_cls['id']}_{active_subject}",
+            )
+            s7_stud_body = st.text_area(
+                "Student Message",
+                value=st.session_state.subject_student_body_template,
+                height=135,
+                key=f"slot7_stud_body_{active_cls['id']}_{active_subject}",
+            )
+          with et2:
+            s7_par_subj = st.text_input(
+                "Parent Subject",
+                value=st.session_state.subject_parent_subject_template,
+                key=f"slot7_par_subj_{active_cls['id']}_{active_subject}",
+                disabled=not inc_par_subj,
+            )
+            s7_par_body = st.text_area(
+                "Parent Message",
+                value=st.session_state.subject_parent_body_template,
+                height=135,
+                key=f"slot7_par_body_{active_cls['id']}_{active_subject}",
+                disabled=not inc_par_subj,
+            )
+
+        d_col1, d_col2 = st.columns(2)
+        with d_col1:
+          st.download_button(
+              f"Download {active_subject} Defaulters (CSV)",
+              data=subj_defaulters_df[
+                  [
+                      "roll_no",
+                      "name",
+                      "email",
+                      "parent_email",
+                      "present_units",
+                      "total_units",
+                      "attendance",
+                      "shortfall",
+                      "recovery_classes",
+                      "status",
+                  ]
+              ]
+              .to_csv(index=False)
+              .encode("utf-8"),
+              file_name=(
+                  f"{active_cls['id']}_{active_subject.lower().replace(' ', '_')}_defaulters_{date.today()}.csv"
+              ),
+              mime="text/csv",
+              key=f"slot7_dl_defs_{active_cls['id']}_{active_subject}",
+              use_container_width=True,
+          )
+        with d_col2:
+          if st.button(
+              f"Send {active_subject} Alert to"
+              f" {len(subj_defaulters_df)} Defaulter(s)",
+              type="primary",
+              key=f"slot7_send_defs_btn_{active_cls['id']}_{active_subject}",
+              use_container_width=True,
+          ):
+            st.session_state.subject_student_subject_template = s7_stud_subj
+            st.session_state.subject_student_body_template = s7_stud_body
+            st.session_state.subject_parent_subject_template = s7_par_subj
+            st.session_state.subject_parent_body_template = s7_par_body
+            with st.spinner(
+                f"Sending {active_subject} low-attendance alerts..."
+            ):
+              ok, fail, send_errs = dispatch_subject_defaulter_emails(
+                  defaulters_df=subj_defaulters_df,
+                  subject_name=active_subject,
+                  class_obj=active_cls,
+                  include_parent=inc_par_subj,
+                  student_subj_tpl=s7_stud_subj,
+                  student_body_tpl=s7_stud_body,
+                  parent_subj_tpl=s7_par_subj,
+                  parent_body_tpl=s7_par_body,
+              )
+            st.success(f"Sent {ok} {active_subject} alert email(s), {fail} failed.")
+            for s_err in send_errs[:5]:
+              st.error(s_err)
 
     with st.container(border=True):
       st.subheader(
