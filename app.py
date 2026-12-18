@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import secrets
 import smtplib
 from cryptography.fernet import Fernet, InvalidToken
@@ -40,6 +41,11 @@ DEFAULT_PARENT_ALERT_BODY = (
     "Regards,\nClass Teacher"
 )
 
+DEFAULT_SUBJECTS_BY_CLASS = {
+    "class_1": ["Math", "Science", "English"],
+    "class_2": ["Physics", "Chemistry", "Calculus"],
+}
+
 DEFAULT_STUDENTS_CLASS_1 = [
     {
         "roll_no": "101",
@@ -50,6 +56,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
+        "subjects": {},
     },
     {
         "roll_no": "102",
@@ -60,6 +67,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
+        "subjects": {},
     },
 ]
 
@@ -73,6 +81,7 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
+        "subjects": {},
     },
     {
         "roll_no": "202",
@@ -83,6 +92,7 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "total_units": 0.0,
         "attendance_pct": 0.0,
         "has_attendance": False,
+        "subjects": {},
     },
 ]
 
@@ -253,8 +263,36 @@ SLOTS_CONFIG = [
         ],
     },
     {
-        "id": "slot_4",
+        "id": "slot_7",
         "step": "04",
+        "circle_label": "Subjects",
+        "tag": "SUBJECT PERFORMANCE & DEFAULTERS",
+        "title": "Subject Performance & Defaulters",
+        "summary": (
+            "Manage per-class subjects, upload subject attendance files using"
+            " the same attendance calculation rules, and click any subject"
+            " circle icon to view that subject's defaulters."
+        ),
+        "points": [
+            (
+                "Add or delete subjects directly for the selected class,"
+                " switch classes effortlessly, and upload subject attendance"
+                " files (.csv / .xlsx)."
+            ),
+            (
+                "Calculates subject attendance % using the same P/A,"
+                " present_days/total_days, or percentage logic as overall"
+                " attendance."
+            ),
+            (
+                "Click any subject circle icon to inspect subject-specific"
+                " defaulters, shortfall %, recovery classes, and export CSV."
+            ),
+        ],
+    },
+    {
+        "id": "slot_4",
+        "step": "05",
         "circle_label": "Trace Log",
         "tag": "DELIVERY AUDIT & LOGS",
         "title": "Trace Emails",
@@ -276,7 +314,7 @@ SLOTS_CONFIG = [
     },
     {
         "id": "slot_5",
-        "step": "05",
+        "step": "06",
         "circle_label": "Roster",
         "tag": "STUDENT ROSTER",
         "title": "Adding Student Info",
@@ -301,7 +339,7 @@ SLOTS_CONFIG = [
     },
     {
         "id": "slot_3",
-        "step": "06",
+        "step": "07",
         "circle_label": "Defaulters",
         "tag": "SHORTFALL ANALYTICS",
         "title": "Defaulter List",
@@ -330,6 +368,23 @@ SLOTS_CONFIG = [
 def is_valid_email(val: str) -> bool:
   s = str(val or "").strip()
   return "@" in s and "." in s.split("@")[-1]
+
+
+def normalize_subject_name(raw_name: str) -> str:
+  cleaned = re.sub(r"\s+", " ", str(raw_name or "").strip())
+  return cleaned[:32]
+
+
+def format_circle_badge_text(label: str) -> str:
+  cleaned = normalize_subject_name(label)
+  if not cleaned:
+    return "SUB"
+  if len(cleaned) <= 8:
+    return cleaned
+  words = cleaned.split(" ")
+  if len(words) >= 2 and all(len(w) <= 7 for w in words[:2]):
+    return f"{words[0]}<br>{words[1]}"
+  return cleaned[:8]
 
 
 def get_secret_or_env(key_name: str) -> str:
@@ -505,6 +560,40 @@ def verify_password(plain_password: str, auth_record: dict | None) -> bool:
   return secrets.compare_digest(computed, expected)
 
 
+def sanitize_subject_records(raw_subjects) -> dict[str, dict]:
+  clean_map: dict[str, dict] = {}
+  if not isinstance(raw_subjects, dict):
+    return clean_map
+  for subj_key, sdata in raw_subjects.items():
+    sname = normalize_subject_name(subj_key)
+    if not sname or not isinstance(sdata, dict):
+      continue
+    has_att = bool(sdata.get("has_attendance", False))
+    pres_u = float(sdata.get("present_units", 0.0) or 0.0)
+    tot_u = float(sdata.get("total_units", 0.0) or 0.0)
+    if tot_u > 0:
+      pct = round(max(0.0, min(100.0, (pres_u / tot_u) * 100.0)), 1)
+      has_att = True
+    elif has_att:
+      pct = round(
+          max(0.0, min(100.0, float(sdata.get("attendance_pct", 0.0) or 0.0))),
+          1,
+      )
+      pres_u = pct
+      tot_u = 100.0
+    else:
+      pct = 0.0
+      pres_u = 0.0
+      tot_u = 0.0
+    clean_map[sname] = {
+        "present_units": pres_u,
+        "total_units": tot_u,
+        "attendance_pct": pct,
+        "has_attendance": has_att,
+    }
+  return clean_map
+
+
 def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   roll = str(student.get("roll_no", fallback_roll)).strip() or fallback_roll
   name = str(student.get("name", "Student")).strip()
@@ -540,6 +629,7 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
       "total_units": tot_u,
       "attendance_pct": pct,
       "has_attendance": has_pct,
+      "subjects": sanitize_subject_records(student.get("subjects")),
   }
 
 
@@ -548,6 +638,7 @@ def make_default_class(
     class_name: str,
     threshold: int = 75,
     students: list[dict] | None = None,
+    subjects: list[str] | None = None,
 ) -> dict:
   roster = (
       [
@@ -558,10 +649,18 @@ def make_default_class(
       if students is not None
       else []
   )
+  subj_list: list[str] = []
+  for item in subjects or DEFAULT_SUBJECTS_BY_CLASS.get(
+      class_id, ["Mathematics", "Science", "English"]
+  ):
+    norm_s = normalize_subject_name(item)
+    if norm_s and norm_s.lower() not in {x.lower() for x in subj_list}:
+      subj_list.append(norm_s)
   return {
       "id": class_id,
       "name": class_name,
       "threshold": int(threshold),
+      "subjects": subj_list,
       "students": roster,
   }
 
@@ -573,12 +672,14 @@ def make_default_classes() -> dict[str, dict]:
           "Class A - General",
           threshold=75,
           students=DEFAULT_STUDENTS_CLASS_1,
+          subjects=DEFAULT_SUBJECTS_BY_CLASS["class_1"],
       ),
       "class_2": make_default_class(
           "class_2",
           "Class B - Honours",
           threshold=80,
           students=DEFAULT_STUDENTS_CLASS_2,
+          subjects=DEFAULT_SUBJECTS_BY_CLASS["class_2"],
       ),
   }
 
@@ -597,10 +698,31 @@ def normalize_classes(raw_classes) -> tuple[dict[str, dict], str]:
           for i, s in enumerate(cdata.get("students") or [])
           if isinstance(s, dict)
       ]
+
+      subj_list: list[str] = []
+      raw_subjs = cdata.get("subjects")
+      if isinstance(raw_subjs, list):
+        for s_item in raw_subjs:
+          sn = normalize_subject_name(s_item)
+          if sn and sn.lower() not in {x.lower() for x in subj_list}:
+            subj_list.append(sn)
+      for st_obj in cstuds:
+        for sk in (st_obj.get("subjects") or {}).keys():
+          sn = normalize_subject_name(sk)
+          if sn and sn.lower() not in {x.lower() for x in subj_list}:
+            subj_list.append(sn)
+      if not subj_list and raw_subjs is None:
+        subj_list = list(
+            DEFAULT_SUBJECTS_BY_CLASS.get(
+                clean_cid, ["Mathematics", "Science", "English"]
+            )
+        )
+
       classes_map[clean_cid] = {
           "id": clean_cid,
           "name": cname,
           "threshold": cthresh,
+          "subjects": subj_list,
           "students": cstuds,
       }
 
@@ -623,6 +745,15 @@ def get_active_class() -> dict:
     active_id = next(iter(classes_map.keys()))
     st.session_state.active_class_id = active_id
   return classes_map[active_id]
+
+
+def set_active_class_id(new_class_id: str, persist: bool = True) -> None:
+  classes_map: dict[str, dict] = st.session_state.get("classes", {})
+  clean_id = str(new_class_id or "").strip()
+  if clean_id in classes_map:
+    st.session_state.active_class_id = clean_id
+    if persist:
+      save_persistent_data()
 
 
 def build_workspace_payload(email_key: str) -> dict:
@@ -820,9 +951,9 @@ def clear_active_class_percentages() -> None:
       s["has_attendance"] = False
   save_persistent_data()
   st.session_state.last_banner_msg = (
-      f"Cleared calculated attendance for [{preserved_name}] at"
-      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and class"
-      " settings kept."
+      f"Cleared calculated overall attendance for [{preserved_name}] at"
+      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and subject"
+      " records kept."
   )
 
 
@@ -1234,6 +1365,55 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
   return parsed
 
 
+def _resolve_or_create_student(
+    cur_students: list[dict],
+    by_roll: dict[str, dict],
+    by_email: dict[str, dict],
+    by_parent: dict[str, dict],
+    by_name: dict[str, dict],
+    row_data: dict,
+) -> dict:
+  r_key = str(row_data.get("roll_no", "")).strip().lower()
+  e_key = str(row_data.get("email", "")).strip().lower()
+  p_key = str(row_data.get("parent_email", "")).strip().lower()
+  n_key = str(row_data.get("name", "")).strip().lower()
+
+  target = (
+      by_roll.get(r_key)
+      or by_email.get(e_key)
+      or by_parent.get(p_key)
+      or by_name.get(n_key)
+  )
+  if target is None:
+    new_r = str(row_data.get("roll_no") or (len(cur_students) + 101)).strip()
+    p_mail = str(
+        row_data.get("parent_email") or row_data.get("email") or ""
+    ).strip()
+    target = {
+        "roll_no": new_r,
+        "name": str(row_data.get("name") or f"Student {new_r}").strip(),
+        "email": str(row_data.get("email") or "").strip(),
+        "parent_email": p_mail,
+        "present_units": 0.0,
+        "total_units": 0.0,
+        "attendance_pct": 0.0,
+        "has_attendance": False,
+        "subjects": {},
+    }
+    cur_students.append(target)
+    by_roll[new_r.lower()] = target
+    if target["email"]:
+      by_email[target["email"].lower()] = target
+    if target["parent_email"]:
+      by_parent[target["parent_email"].lower()] = target
+    if target["name"]:
+      by_name[target["name"].lower()] = target
+  elif not isinstance(target.get("subjects"), dict):
+    target["subjects"] = {}
+
+  return target
+
+
 def calculate_overall_from_files(
     active_cls: dict, file_objects: list
 ) -> tuple[int, int, list[str]]:
@@ -1277,39 +1457,9 @@ def calculate_overall_from_files(
         rows = parse_marked_attendance_rows(df)
         for r in rows:
           file_had_rows = True
-          r_key = str(r.get("roll_no", "")).strip().lower()
-          e_key = str(r.get("email", "")).strip().lower()
-          p_key = str(r.get("parent_email", "")).strip().lower()
-          n_key = str(r.get("name", "")).strip().lower()
-
-          target = (
-              by_roll.get(r_key)
-              or by_email.get(e_key)
-              or by_parent.get(p_key)
-              or by_name.get(n_key)
+          target = _resolve_or_create_student(
+              cur_students, by_roll, by_email, by_parent, by_name, r
           )
-          if target is None:
-            new_r = str(r.get("roll_no") or (len(cur_students) + 101)).strip()
-            p_mail = str(r.get("parent_email") or r.get("email") or "").strip()
-            target = {
-                "roll_no": new_r,
-                "name": str(r.get("name") or f"Student {new_r}").strip(),
-                "email": str(r.get("email") or "").strip(),
-                "parent_email": p_mail,
-                "present_units": 0.0,
-                "total_units": 0.0,
-                "attendance_pct": 0.0,
-                "has_attendance": False,
-            }
-            cur_students.append(target)
-            by_roll[new_r.lower()] = target
-            if target["email"]:
-              by_email[target["email"].lower()] = target
-            if target["parent_email"]:
-              by_parent[target["parent_email"].lower()] = target
-            if target["name"]:
-              by_name[target["name"].lower()] = target
-
           obj_id = id(target)
           if obj_id not in totals_map:
             totals_map[obj_id] = {
@@ -1346,6 +1496,196 @@ def calculate_overall_from_files(
   return files_processed, updated_students, errors
 
 
+def calculate_subject_attendance_from_files(
+    active_cls: dict, subject_name: str, file_objects: list
+) -> tuple[int, int, list[str]]:
+  clean_subj = normalize_subject_name(subject_name)
+  if not clean_subj:
+    return 0, 0, ["Please choose or enter a valid subject name first."]
+
+  subj_list = active_cls.setdefault("subjects", [])
+  if clean_subj.lower() not in {str(x).strip().lower() for x in subj_list}:
+    subj_list.append(clean_subj)
+
+  cur_students = active_cls.setdefault("students", [])
+  by_roll = {
+      str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
+  }
+  by_email = {
+      str(s.get("email", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("email", "")).strip()
+  }
+  by_parent = {
+      str(s.get("parent_email", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("parent_email", "")).strip()
+  }
+  by_name = {
+      str(s.get("name", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("name", "")).strip()
+  }
+
+  totals_map: dict[int, dict] = {}
+  errors: list[str] = []
+  files_processed = 0
+
+  for f_obj in file_objects:
+    if f_obj is None:
+      continue
+    try:
+      fname = (getattr(f_obj, "name", "") or "").lower()
+      if fname.endswith(".xlsx"):
+        xl = pd.ExcelFile(f_obj)
+        dfs = [pd.read_excel(f_obj, sheet_name=sh) for sh in xl.sheet_names]
+      else:
+        dfs = [pd.read_csv(f_obj)]
+
+      file_had_rows = False
+      for df in dfs:
+        rows = parse_marked_attendance_rows(df)
+        for r in rows:
+          file_had_rows = True
+          target = _resolve_or_create_student(
+              cur_students, by_roll, by_email, by_parent, by_name, r
+          )
+          obj_id = id(target)
+          if obj_id not in totals_map:
+            totals_map[obj_id] = {
+                "student": target,
+                "present": 0.0,
+                "total": 0.0,
+            }
+          totals_map[obj_id]["present"] += float(r["present_units"])
+          totals_map[obj_id]["total"] += float(r["total_units"])
+
+      if file_had_rows:
+        files_processed += 1
+      else:
+        errors.append(
+            f"Could not find attendance columns (P/A, Present/Absent,"
+            f" present_days/total_days, or attendance) in '{getattr(f_obj, 'name', 'file')}'."
+        )
+    except Exception as exc:
+      errors.append(f"Error reading '{getattr(f_obj, 'name', 'file')}': {exc}")
+
+  updated_students = 0
+  for entry in totals_map.values():
+    st_obj = entry["student"]
+    pres = entry["present"]
+    tot = entry["total"]
+    if tot > 0:
+      subj_pct = round(max(0.0, min(100.0, (pres / tot) * 100.0)), 1)
+      s_records = st_obj.setdefault("subjects", {})
+      s_records[clean_subj] = {
+          "present_units": round(pres, 1),
+          "total_units": round(tot, 1),
+          "attendance_pct": subj_pct,
+          "has_attendance": True,
+      }
+      updated_students += 1
+
+  return files_processed, updated_students, errors
+
+
+def add_subject_to_class(class_obj: dict, raw_subject_name: str) -> tuple[bool, str]:
+  clean_subj = normalize_subject_name(raw_subject_name)
+  if not clean_subj:
+    return False, "Enter a subject name first."
+  subjects = class_obj.setdefault("subjects", [])
+  existing_match = next(
+      (s for s in subjects if str(s).strip().lower() == clean_subj.lower()),
+      None,
+  )
+  if existing_match:
+    return False, f"Subject '{existing_match}' already exists in {class_obj['name']}."
+  subjects.append(clean_subj)
+  return True, f"Added subject '{clean_subj}' to {class_obj['name']}."
+
+
+def delete_subject_from_class(class_obj: dict, subject_name: str) -> tuple[bool, str]:
+  clean_subj = normalize_subject_name(subject_name)
+  subjects = class_obj.setdefault("subjects", [])
+  kept = [s for s in subjects if str(s).strip().lower() != clean_subj.lower()]
+  if len(kept) == len(subjects):
+    return False, f"Subject '{clean_subj}' not found in {class_obj['name']}."
+  class_obj["subjects"] = kept
+  for st_obj in class_obj.get("students") or []:
+    if isinstance(st_obj, dict) and isinstance(st_obj.get("subjects"), dict):
+      keys_to_drop = [
+          k
+          for k in st_obj["subjects"].keys()
+          if normalize_subject_name(k).lower() == clean_subj.lower()
+      ]
+      for kd in keys_to_drop:
+        del st_obj["subjects"][kd]
+  return True, f"Deleted subject '{clean_subj}' from {class_obj['name']}."
+
+
+def compute_subject_summary(
+    students: list, subject_name: str, threshold: int
+) -> pd.DataFrame:
+  cutoff = int(threshold)
+  clean_subj = normalize_subject_name(subject_name)
+  rows = []
+  for idx, s in enumerate(students):
+    if not isinstance(s, dict):
+      continue
+    roll = str(s.get("roll_no", idx + 101)).strip()
+    name = str(s.get("name", "Student")).strip()
+    email = str(s.get("email", "")).strip()
+    parent_email = str(s.get("parent_email", "")).strip()
+
+    s_map = s.get("subjects") if isinstance(s.get("subjects"), dict) else {}
+    matched_entry = None
+    for k, v in s_map.items():
+      if normalize_subject_name(k).lower() == clean_subj.lower() and isinstance(
+          v, dict
+      ):
+        matched_entry = v
+        break
+
+    has_att = bool(matched_entry.get("has_attendance", False)) if matched_entry else False
+    pres_u = float(matched_entry.get("present_units", 0.0) or 0.0) if matched_entry else 0.0
+    tot_u = float(matched_entry.get("total_units", 0.0) or 0.0) if matched_entry else 0.0
+    pct = (
+        round(float(matched_entry.get("attendance_pct", 0.0) or 0.0), 1)
+        if has_att
+        else 0.0
+    )
+    shortfall = round(max(0.0, float(cutoff) - pct), 1) if has_att else 0.0
+    is_defaulter = has_att and (pct < cutoff)
+    recovery_cls = (
+        estimate_recovery_classes(pres_u, tot_u, cutoff) if is_defaulter else 0
+    )
+
+    if not has_att:
+      status = "Pending Upload"
+    elif is_defaulter:
+      status = "Defaulter"
+    elif pct < cutoff + 5.0:
+      status = "Borderline"
+    else:
+      status = "Safe"
+
+    rows.append({
+        "roll_no": roll,
+        "name": name,
+        "email": email,
+        "parent_email": parent_email,
+        "present_units": round(pres_u, 1),
+        "total_units": round(tot_u, 1),
+        "attendance": pct,
+        "shortfall": shortfall,
+        "recovery_classes": recovery_cls,
+        "has_attendance": has_att,
+        "status": status,
+    })
+
+  return pd.DataFrame(rows)
+
+
 def estimate_recovery_classes(
     present_u: float, total_u: float, threshold_pct: int
 ) -> int:
@@ -1380,6 +1720,8 @@ def init_state() -> None:
     st.session_state.classes = make_default_classes()
   if "active_class_id" not in st.session_state:
     st.session_state.active_class_id = "class_1"
+  if "slot7_selected_subject" not in st.session_state:
+    st.session_state.slot7_selected_subject = ""
   if "auto_send_on_upload" not in st.session_state:
     st.session_state.auto_send_on_upload = True
   if "alert_include_student" not in st.session_state:
@@ -1819,33 +2161,66 @@ def render_app_password_manager(key_prefix: str) -> None:
               "Please enter a valid **16-character** alphanumeric Gmail App"
               " Password."
           )
-        else:
-          if verify_smtp_chk:
-            try:
-              with st.spinner(
-                  "Verifying new 16-character App Password with Gmail..."
-              ):
-                verify_gmail_login(st.session_state.teacher_email, cleaned_new_pw)
-            except Exception as exc:
-              st.error(f"Gmail verification failed: {exc}")
-              st.stop()
+          st.stop()
 
-          st.session_state.teacher_app_password = cleaned_new_pw
-          acct_map = st.session_state.teacher_accounts.setdefault(
-              st.session_state.teacher_email, {}
+        if verify_smtp_chk:
+          try:
+            with st.spinner(
+                "Verifying new 16-character App Password with Gmail..."
+            ):
+              verify_gmail_login(st.session_state.teacher_email, cleaned_new_pw)
+          except Exception as exc:
+            st.error(f"Gmail verification failed: {exc}")
+            st.stop()
+
+        st.session_state.teacher_app_password = cleaned_new_pw
+        acct_map = st.session_state.teacher_accounts.setdefault(
+            st.session_state.teacher_email, {}
+        )
+        acct_map["encrypted_app_password"] = encrypt_app_password(cleaned_new_pw)
+        saved = save_persistent_data()
+        if get_database_url() and not saved:
+          st.error(
+              st.session_state.db_status_msg
+              or "Updated in session, but failed to sync to database."
           )
-          acct_map["encrypted_app_password"] = encrypt_app_password(cleaned_new_pw)
-          saved = save_persistent_data()
-          if get_database_url() and not saved:
-            st.error(
-                st.session_state.db_status_msg
-                or "Updated in session, but failed to sync to database."
-            )
-          else:
-            st.success(
-                "16-character Gmail App Password updated and saved securely!"
-            )
-            st.rerun()
+          st.stop()
+
+        st.session_state.last_banner_msg = (
+            "16-character Gmail App Password updated and saved securely!"
+        )
+        st.rerun()
+
+
+def render_quick_class_switcher(active_cls: dict, key_prefix: str) -> None:
+  classes_map: dict[str, dict] = st.session_state.classes
+  class_ids = list(classes_map.keys())
+  current_id = active_cls["id"]
+
+  with st.container(border=True):
+    qs1, qs2 = st.columns([1.8, 2.2], vertical_alignment="center")
+    with qs1:
+      chosen_id = st.selectbox(
+          "Switch Active Class",
+          options=class_ids,
+          index=class_ids.index(current_id),
+          format_func=(
+              lambda cid: (
+                  f"{classes_map[cid]['name']} ({classes_map[cid]['threshold']}%)"
+              )
+          ),
+          key=f"{key_prefix}_quick_class_select_{current_id}",
+      )
+      if chosen_id != current_id:
+        set_active_class_id(chosen_id, persist=True)
+        st.rerun()
+    with qs2:
+      st.caption(
+          f"Active Workspace Class: **{active_cls['name']}** • Cutoff"
+          f" **{active_cls['threshold']}%** •"
+          f" **{len(active_cls.get('students') or [])}** Students •"
+          f" **{len(active_cls.get('subjects') or [])}** Subjects"
+      )
 
 
 def render_class_bar(active_cls: dict, key_prefix: str) -> None:
@@ -1872,8 +2247,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
           key=f"{key_prefix}_select_class",
       )
       if selected_id != current_id:
-        st.session_state.active_class_id = selected_id
-        save_persistent_data()
+        set_active_class_id(selected_id, persist=True)
         st.rerun()
 
     with c2:
@@ -1917,10 +2291,13 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
           clean_n = new_cls_name.strip() or f"Class {len(classes_map) + 1}"
           new_id = f"class_{int(datetime.now().timestamp() * 1000)}"
           classes_map[new_id] = make_default_class(
-              new_id, clean_n, threshold=int(new_cls_limit), students=[]
+              new_id,
+              clean_n,
+              threshold=int(new_cls_limit),
+              students=[],
+              subjects=["Mathematics", "Science", "English"],
           )
-          st.session_state.active_class_id = new_id
-          save_persistent_data()
+          set_active_class_id(new_id, persist=True)
           st.rerun()
 
         if len(classes_map) > 1:
@@ -1931,8 +2308,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
               use_container_width=True,
           ):
             del classes_map[current_id]
-            st.session_state.active_class_id = next(iter(classes_map.keys()))
-            save_persistent_data()
+            set_active_class_id(next(iter(classes_map.keys())), persist=True)
             st.rerun()
 
     st.write("")
@@ -1965,13 +2341,13 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
         st.rerun()
     with sc3:
       st.caption(
-          "Save class name/limit or clear calculated attendance while keeping"
-          " student info."
+          "Save class name/limit or clear calculated overall attendance while"
+          " keeping student info."
       )
 
 
 # ==========================================
-# PAGE CONFIG & STYLING
+# PAGE CONFIG & EXECUTIVE EDITORIAL STYLING
 # ==========================================
 st.set_page_config(
     page_title="AttendFlow • Class Teacher Studio",
@@ -1983,77 +2359,95 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
     html, body, [class*="css"] {
         font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        color: #111827;
+    }
+
+    h1, h2, h3, .editorial-serif {
+        font-family: 'Fraunces', Georgia, serif;
+        letter-spacing: -0.02em;
     }
 
     [data-testid="collapsedControl"] { display: none; }
     section[data-testid="stSidebar"] { display: none; }
 
     .stApp {
-        background: radial-gradient(circle at top right, #f0fdfa 0%, #f8fafc 45%, #f1f5f9 100%);
+        background:
+            radial-gradient(circle at 8% 4%, rgba(15, 118, 110, 0.08) 0%, transparent 38%),
+            radial-gradient(circle at 92% 10%, rgba(180, 83, 9, 0.06) 0%, transparent 36%),
+            linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
     }
 
     .block-container {
-        padding-top: 1.45rem;
-        padding-bottom: 2.75rem;
-        max-width: 1180px;
+        padding-top: 1.35rem;
+        padding-bottom: 3rem;
+        max-width: 1200px;
     }
 
     [data-testid="stVerticalBlockBorderWrapper"] {
-        background: rgba(255, 255, 255, 0.95);
+        background: #ffffff;
         border-radius: 16px !important;
         border: 1px solid #e2e8f0 !important;
-        box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 24px -18px rgba(15, 23, 42, 0.16);
+    }
+
+    .stButton > button,
+    .stFormSubmitButton > button {
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        transition: all 0.16s ease;
     }
 
     .stButton > button[kind="primary"],
     .stFormSubmitButton > button[kind="primary"] {
-        background: linear-gradient(135deg, #047857 0%, #0d9488 100%) !important;
-        border: none !important;
+        background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%) !important;
+        border: 1px solid #0f766e !important;
         color: #ffffff !important;
-        font-weight: 600 !important;
-        border-radius: 10px !important;
-        box-shadow: 0 6px 16px -6px rgba(13, 148, 136, 0.55);
+        box-shadow: 0 6px 16px -8px rgba(15, 118, 110, 0.55);
+    }
+    .stButton > button[kind="primary"]:hover,
+    .stFormSubmitButton > button[kind="primary"]:hover {
+        filter: brightness(1.06);
+        transform: translateY(-1px);
     }
 
     .login-hero {
-        background: linear-gradient(145deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
-        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: linear-gradient(145deg, #0f172a 0%, #115e59 58%, #0f766e 100%);
+        border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 22px;
-        padding: 2.15rem 1.95rem;
+        padding: 2.2rem 2.0rem;
         color: #ffffff;
-        box-shadow: 0 24px 44px -18px rgba(4, 47, 46, 0.65);
+        box-shadow: 0 24px 48px -22px rgba(15, 23, 42, 0.55);
         height: 100%;
     }
     .login-pill {
         display: inline-block;
-        background: rgba(167, 243, 208, 0.16);
-        border: 1px solid rgba(167, 243, 208, 0.38);
-        color: #a7f3d0;
-        font-size: 0.74rem;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        color: #99f6e4;
+        font-size: 0.72rem;
         font-weight: 700;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.11em;
         text-transform: uppercase;
-        padding: 0.35rem 0.88rem;
+        padding: 0.34rem 0.88rem;
         border-radius: 999px;
         margin-bottom: 1rem;
     }
     .login-hero-title {
-        font-size: 2.0rem;
-        font-weight: 800;
+        font-size: 2.05rem;
+        font-weight: 700;
         line-height: 1.16;
-        letter-spacing: -0.03em;
-        margin: 0 0 0.75rem 0;
+        margin: 0 0 0.8rem 0;
         color: #ffffff;
     }
     .login-hero-sub {
-        font-size: 0.95rem;
-        line-height: 1.56;
-        color: #d1fae5;
-        margin: 0 0 1.25rem 0;
+        font-size: 0.94rem;
+        line-height: 1.58;
+        color: #e2e8f0;
+        margin: 0 0 1.3rem 0;
     }
     .login-feature-list {
         display: flex;
@@ -2062,27 +2456,27 @@ st.markdown(
     }
     .login-feature-item {
         background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.15);
+        border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 14px;
         padding: 0.78rem 0.98rem;
-        font-size: 0.87rem;
-        color: #ecfdf5;
+        font-size: 0.86rem;
+        color: #f1f5f9;
     }
     .login-feature-item strong {
         color: #ffffff;
         display: block;
-        margin-bottom: 0.12rem;
-        font-size: 0.91rem;
+        margin-bottom: 0.14rem;
+        font-size: 0.9rem;
     }
 
     .studio-banner {
-        background: linear-gradient(125deg, #042f2e 0%, #065f46 52%, #0f766e 100%);
-        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: linear-gradient(125deg, #0f172a 0%, #134e4a 56%, #0f766e 100%);
+        border: 1px solid rgba(255, 255, 255, 0.14);
         border-radius: 18px;
-        padding: 1.4rem 1.75rem;
+        padding: 1.45rem 1.8rem;
         color: #ffffff;
-        margin-bottom: 1.2rem;
-        box-shadow: 0 14px 30px -12px rgba(6, 78, 59, 0.45);
+        margin-bottom: 1.15rem;
+        box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.55);
     }
     .studio-banner-row {
         display: flex;
@@ -2092,28 +2486,28 @@ st.markdown(
         gap: 0.85rem;
     }
     .studio-brand {
-        font-size: 0.75rem;
+        font-size: 0.72rem;
         text-transform: uppercase;
         letter-spacing: 0.12em;
-        color: #a7f3d0;
+        color: #99f6e4;
         font-weight: 700;
         margin-bottom: 0.25rem;
     }
     .studio-title {
         margin: 0;
-        font-size: 1.65rem;
-        font-weight: 800;
-        letter-spacing: -0.025em;
+        font-size: 1.7rem;
+        font-weight: 700;
+        color: #ffffff;
     }
     .studio-sub {
-        margin: 0.3rem 0 0 0;
-        color: #d1fae5;
-        font-size: 0.9rem;
+        margin: 0.32rem 0 0 0;
+        color: #e2e8f0;
+        font-size: 0.89rem;
     }
     .studio-badge {
-        background: rgba(255, 255, 255, 0.14);
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        padding: 0.38rem 0.9rem;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        padding: 0.42rem 0.95rem;
         border-radius: 999px;
         font-size: 0.82rem;
         font-weight: 600;
@@ -2126,67 +2520,67 @@ st.markdown(
         gap: 1.05rem;
     }
     .module-circle-icon {
-        width: 68px;
-        height: 68px;
-        min-width: 68px;
+        width: 72px;
+        height: 72px;
+        min-width: 72px;
         border-radius: 50%;
-        background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 100%);
-        border: 2px solid #0d9488;
-        color: #065f46;
+        background: linear-gradient(145deg, #f0fdfa 0%, #ccfbf1 100%);
+        border: 2px solid #0f766e;
+        color: #115e59;
         display: flex;
         align-items: center;
         justify-content: center;
         text-align: center;
-        padding: 0.3rem;
-        font-size: 0.72rem;
+        padding: 0.28rem;
+        font-size: 0.7rem;
         font-weight: 800;
-        line-height: 1.1;
-        letter-spacing: 0.01em;
-        box-shadow: 0 4px 12px -4px rgba(13, 148, 136, 0.35);
+        line-height: 1.12;
+        box-shadow: 0 6px 14px -6px rgba(15, 118, 110, 0.35);
     }
     .module-tag {
-        font-size: 0.72rem;
+        font-size: 0.71rem;
         font-weight: 700;
-        letter-spacing: 0.08em;
-        color: #0d9488;
+        letter-spacing: 0.09em;
+        color: #0f766e;
         text-transform: uppercase;
     }
     .module-title-only {
-        margin: 0.1rem 0 0 0;
-        font-size: 1.16rem;
+        margin: 0.12rem 0 0 0;
+        font-size: 1.18rem;
         font-weight: 700;
         color: #0f172a;
     }
     .slot-guide-box {
-        background: #f0fdfa;
-        border: 1px solid #ccfbf1;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #0f766e;
         border-radius: 14px;
-        padding: 1rem 1.2rem;
+        padding: 1rem 1.25rem;
         margin-bottom: 1rem;
     }
     .slot-guide-title {
         display: flex;
         align-items: center;
-        gap: 0.65rem;
-        font-size: 0.98rem;
+        gap: 0.75rem;
+        font-size: 1.02rem;
         font-weight: 700;
-        color: #065f46;
+        color: #0f172a;
         margin: 0 0 0.45rem 0;
     }
     .slot-guide-circle {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 52px;
-        height: 52px;
-        min-width: 52px;
+        width: 56px;
+        height: 56px;
+        min-width: 56px;
         border-radius: 50%;
-        background: #ccfbf1;
-        border: 2px solid #0d9488;
-        color: #065f46;
+        background: #f0fdfa;
+        border: 2px solid #0f766e;
+        color: #115e59;
         font-size: 0.65rem;
         font-weight: 800;
-        line-height: 1.05;
+        line-height: 1.08;
         text-align: center;
         padding: 0.2rem;
     }
@@ -2196,6 +2590,73 @@ st.markdown(
         color: #334155;
         font-size: 0.89rem;
         line-height: 1.58;
+    }
+
+    .subject-circle-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 0.75rem 0.5rem;
+        border-radius: 14px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        margin-bottom: 0.45rem;
+    }
+    .subject-circle-card.active-subj {
+        background: #f0fdfa;
+        border-color: #0f766e;
+        box-shadow: 0 8px 18px -12px rgba(15, 118, 110, 0.45);
+    }
+    .subject-badge-circle {
+        width: 74px;
+        height: 74px;
+        border-radius: 50%;
+        background: linear-gradient(145deg, #ffffff 0%, #ccfbf1 100%);
+        border: 2px solid #0f766e;
+        color: #0f172a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 0.3rem;
+        font-size: 0.72rem;
+        font-weight: 800;
+        line-height: 1.12;
+        margin-bottom: 0.45rem;
+    }
+    .subject-circle-card.active-subj .subject-badge-circle {
+        background: linear-gradient(145deg, #0f172a 0%, #0f766e 100%);
+        color: #ffffff;
+        border-color: #0f172a;
+    }
+    .subject-meta-line {
+        font-size: 0.76rem;
+        color: #475569;
+        font-weight: 600;
+    }
+    .subject-defaulter-pill {
+        display: inline-block;
+        margin-top: 0.28rem;
+        padding: 0.16rem 0.55rem;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: #fef2f2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+    }
+    .subject-safe-pill {
+        display: inline-block;
+        margin-top: 0.28rem;
+        padding: 0.16rem 0.55rem;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #a7f3d0;
     }
     </style>
     """,
@@ -2224,13 +2685,13 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">AttendFlow • Futuristic Teacher Studio</div>
-            <h1 class="login-hero-title">Smart Attendance Alerts, Personal Mails &amp; Scheduled Reminders</h1>
+            <div class="login-pill">AttendFlow • Executive Teacher Studio</div>
+            <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Scheduled Reminders</h1>
             <p class="login-hero-sub">
-                Built for every teacher: drop marked attendance files in boxes,
-                auto-calculate overall %, send separate Student ('Dear Student')
-                and Parent ('Dear Parent') alerts, schedule date reminders, and
-                trace every dispatch.
+                Built for clarity across classes and subjects: drop marked
+                attendance files, auto-calculate overall and subject percentages,
+                inspect subject-specific defaulters by clicking subject circles,
+                and trace every dispatch.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -2238,15 +2699,15 @@ if not st.session_state.logged_in:
                     Save your Gmail App Password once; sign in next time using only Gmail and Portal Password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>6 Focused Teacher Slots</strong>
-                    01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Trace Emails • 05 Student Info • 06 Defaulter List.
+                    <strong>7 Structured Teacher Slots</strong>
+                    01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Subject Performance • 05 Trace Emails • 06 Student Info • 07 Defaulter List.
                 </div>
                 <div class="login-feature-item">
-                    <strong>Automatic Date Reminders &amp; Separate Student/Parent Mails</strong>
-                    Schedule reminders for specific or total classes, and send separate personalized messages to Students and Parents.
+                    <strong>Subject Circle Defaulter Inspector</strong>
+                    Add or remove subjects per class, upload subject attendance files, and click any subject circle icon to see that subject's defaulters.
                 </div>
             </div>
-            <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #a7f3d0;">
+            <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #99f6e4;">
                 Status: {storage_badge}
             </div>
         </div>
@@ -2591,7 +3052,7 @@ if st.session_state.current_view == "hub":
         st.markdown(
             f"""
             <div class="module-row-compact">
-                <div class="module-circle-icon">{slot['circle_label']}</div>
+                <div class="module-circle-icon">{format_circle_badge_text(slot['circle_label'])}</div>
                 <div>
                     <div class="module-tag">SLOT {slot['step']} • {slot['tag']}</div>
                     <h3 class="module-title-only">{slot['title']}</h3>
@@ -2636,7 +3097,8 @@ st.markdown(
 )
 
 nav_cols = st.columns(
-    [1.1, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72, 0.82, 0.82], gap="small"
+    [1.05, 0.66, 0.66, 0.66, 0.66, 0.66, 0.66, 0.66, 0.78, 0.78],
+    gap="small",
 )
 with nav_cols[0]:
   if st.button("All Slots", key="sp_nav_hub", use_container_width=True):
@@ -2647,7 +3109,8 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
   with nav_cols[idx + 1]:
     is_here = st.session_state.current_view == slot_item["id"]
     if st.button(
-        f"Slot {slot_item['step']}",
+        f"S{slot_item['step']}",
+        help=f"Slot {slot_item['step']}: {slot_item['title']}",
         key=f"sp_nav_{slot_item['id']}",
         type="primary" if is_here else "secondary",
         use_container_width=True,
@@ -2655,12 +3118,12 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
       st.session_state.current_view = slot_item["id"]
       st.rerun()
 
-with nav_cols[7]:
+with nav_cols[8]:
   if st.button("Clear %", key="sp_clear_pct_btn", use_container_width=True):
     clear_active_class_percentages()
     st.rerun()
 
-with nav_cols[8]:
+with nav_cols[9]:
   if st.button("Logout", key="sp_logout_btn", use_container_width=True):
     logout_teacher_session()
     st.rerun()
@@ -2681,7 +3144,7 @@ st.markdown(
     f"""
     <div class="slot-guide-box">
         <div class="slot-guide-title">
-            <span class="slot-guide-circle">{active_slot_meta['circle_label']}</span>
+            <span class="slot-guide-circle">{format_circle_badge_text(active_slot_meta['circle_label'])}</span>
             <span>About Slot {active_slot_meta['step']}: {active_slot_meta['title']}</span>
         </div>
         <p style="margin: 0 0 0.45rem 0; color: #334155; font-size: 0.9rem;">{active_slot_meta['summary']}</p>
@@ -2962,12 +3425,13 @@ if st.session_state.current_view == "slot_1":
           },
       )
     else:
-      st.info("No students in this class yet. Add student info in **Slot 05**.")
+      st.info("No students in this class yet. Add student info in **Slot 06**.")
 
 # ------------------------------------------
 # SLOT 02: PERSONAL NOTIFICATION SEND EMAIL
 # ------------------------------------------
 elif st.session_state.current_view == "slot_2":
+  render_quick_class_switcher(active_cls, key_prefix="slot2")
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
 
@@ -2996,7 +3460,7 @@ elif st.session_state.current_view == "slot_2":
       if not stud_list:
         st.warning(
             f"No students in **{active_cls['name']}**. Add students in **Slot"
-            " 05** first."
+            " 06** first."
         )
       else:
         stud_indices = list(range(len(stud_list)))
@@ -3309,6 +3773,7 @@ elif st.session_state.current_view == "slot_2":
 # SLOT 03: SCHEDULED REMINDERS
 # ------------------------------------------
 elif st.session_state.current_view == "slot_6":
+  render_quick_class_switcher(active_cls, key_prefix="slot6")
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
 
@@ -3586,9 +4051,338 @@ elif st.session_state.current_view == "slot_6":
             st.rerun()
 
 # ------------------------------------------
-# SLOT 04: TRACE EMAILS
+# SLOT 04 (IN BETWEEN 03 & 05): SUBJECT PERFORMANCE & DEFAULTERS
+# ------------------------------------------
+elif st.session_state.current_view == "slot_7":
+  render_quick_class_switcher(active_cls, key_prefix="slot7")
+  class_subjects: list[str] = active_cls.setdefault("subjects", [])
+
+  current_subj = normalize_subject_name(
+      st.session_state.get("slot7_selected_subject", "")
+  )
+  if current_subj and current_subj.lower() not in {
+      str(x).strip().lower() for x in class_subjects
+  }:
+    current_subj = ""
+  if not current_subj and class_subjects:
+    current_subj = class_subjects[0]
+  st.session_state.slot7_selected_subject = current_subj
+
+  with st.container(border=True):
+    st.subheader(f"Manage Class Subjects — {active_cls['name']}")
+    st.caption(
+        "Add or remove subjects for the selected class. Subjects are stored"
+        " per class and switch automatically when you change classes."
+    )
+
+    sm_col1, sm_col2, sm_col3 = st.columns(
+        [1.7, 0.85, 1.75], vertical_alignment="bottom"
+    )
+    with sm_col1:
+      new_subj_input = st.text_input(
+          "New Subject Name",
+          placeholder="e.g., Data Structures / Biology",
+          key=f"slot7_new_subj_input_{active_cls['id']}",
+      )
+    with sm_col2:
+      if st.button(
+          "Add Subject",
+          type="primary",
+          key=f"slot7_add_subj_btn_{active_cls['id']}",
+          use_container_width=True,
+      ):
+        ok_add, msg_add = add_subject_to_class(active_cls, new_subj_input)
+        if ok_add:
+          st.session_state.slot7_selected_subject = normalize_subject_name(
+              new_subj_input
+          )
+          save_persistent_data()
+          st.success(msg_add)
+          st.rerun()
+        else:
+          st.warning(msg_add)
+
+    with sm_col3:
+      if class_subjects:
+        del_col1, del_col2 = st.columns(
+            [1.6, 0.85], vertical_alignment="bottom"
+        )
+        with del_col1:
+          subj_to_delete = st.selectbox(
+              "Remove Subject",
+              options=class_subjects,
+              key=f"slot7_del_subj_select_{active_cls['id']}",
+          )
+        with del_col2:
+          if st.button(
+              "Delete",
+              key=f"slot7_del_subj_btn_{active_cls['id']}",
+              use_container_width=True,
+          ):
+            ok_del, msg_del = delete_subject_from_class(
+                active_cls, subj_to_delete
+            )
+            if ok_del:
+              if (
+                  st.session_state.slot7_selected_subject.lower()
+                  == str(subj_to_delete).strip().lower()
+              ):
+                st.session_state.slot7_selected_subject = (
+                    active_cls["subjects"][0] if active_cls["subjects"] else ""
+                )
+              save_persistent_data()
+              st.success(msg_del)
+              st.rerun()
+            else:
+              st.warning(msg_del)
+      else:
+        st.info("No subjects configured yet for this class.")
+
+  with st.container(border=True):
+    st.subheader("Subject Circle Icons — Click to Inspect Subject Defaulters")
+    st.caption(
+        "Each circular badge shows the subject name inside. Click any subject"
+        " circle button below to inspect that subject's defaulters."
+    )
+
+    if not class_subjects:
+      st.info(
+          f"Add at least one subject above for **{active_cls['name']}** to see"
+          " subject circles."
+      )
+    else:
+      cols_per_row = min(4, max(1, len(class_subjects)))
+      for row_start in range(0, len(class_subjects), cols_per_row):
+        row_subjs = class_subjects[row_start : row_start + cols_per_row]
+        grid_cols = st.columns(cols_per_row, gap="medium")
+        for idx_in_row, s_name in enumerate(row_subjs):
+          s_df = compute_subject_summary(
+              class_students, s_name, threshold=class_threshold
+          )
+          s_defs = (
+              s_df[s_df["status"] == "Defaulter"] if not s_df.empty else pd.DataFrame()
+          )
+          s_calc = int(s_df["has_attendance"].sum()) if not s_df.empty else 0
+          is_selected = (
+              s_name.strip().lower() == current_subj.strip().lower()
+          )
+
+          pill_html = (
+              f'<span class="subject-defaulter-pill">{len(s_defs)} Defaulter(s)</span>'
+              if len(s_defs) > 0
+              else (
+                  '<span class="subject-safe-pill">0 Defaulters</span>'
+                  if s_calc > 0
+                  else '<span class="subject-meta-line">No Attendance Yet</span>'
+              )
+          )
+
+          with grid_cols[idx_in_row]:
+            st.markdown(
+                f"""
+                <div class="subject-circle-card {'active-subj' if is_selected else ''}">
+                    <div class="subject-badge-circle">{format_circle_badge_text(s_name)}</div>
+                    <div class="subject-meta-line">{s_calc}/{len(s_df)} Marked</div>
+                    {pill_html}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if st.button(
+                f"View {s_name} Defaulters",
+                type="primary" if is_selected else "secondary",
+                key=f"slot7_pick_subj_{active_cls['id']}_{row_start + idx_in_row}",
+                use_container_width=True,
+            ):
+              st.session_state.slot7_selected_subject = s_name
+              st.rerun()
+
+  active_subject = normalize_subject_name(
+      st.session_state.get("slot7_selected_subject", "")
+  )
+  if active_subject:
+    with st.container(border=True):
+      st.subheader(
+          f"Upload Subject Attendance — {active_subject} ({active_cls['name']})"
+      )
+      st.caption(
+          "Uses the **exact same attendance parser** as overall attendance:"
+          " upload `.csv` or `.xlsx` files containing `P`/`A` columns,"
+          " `present_days`/`total_days`, or `attendance` %."
+      )
+
+      subj_up_files = st.file_uploader(
+          f"Upload {active_subject} Attendance File(s) (.csv or .xlsx)",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"slot7_subj_uploader_{active_cls['id']}_{active_subject}",
+      )
+
+      if st.button(
+          f"Calculate {active_subject} Attendance"
+          f" ({len(subj_up_files or [])} File(s))",
+          type="primary",
+          key=f"slot7_calc_subj_btn_{active_cls['id']}_{active_subject}",
+          disabled=(not subj_up_files),
+          use_container_width=True,
+      ):
+        f_ok, s_ok, s_errs = calculate_subject_attendance_from_files(
+            active_cls, active_subject, list(subj_up_files or [])
+        )
+        for e_msg in s_errs:
+          st.warning(e_msg)
+        if s_ok > 0:
+          save_persistent_data()
+          st.session_state.last_banner_msg = (
+              f"[{active_cls['name']} • {active_subject}] Calculated {f_ok}"
+              f" file(s) for {s_ok} student(s)."
+          )
+          st.rerun()
+        elif not s_errs:
+          st.warning("No valid attendance rows found in uploaded files.")
+
+    subj_summary_df = compute_subject_summary(
+        class_students, active_subject, threshold=class_threshold
+    )
+    subj_defaulters_df = (
+        subj_summary_df[subj_summary_df["status"] == "Defaulter"].copy()
+        if not subj_summary_df.empty
+        else pd.DataFrame()
+    )
+
+    with st.container(border=True):
+      st.subheader(
+          f"{active_subject} Defaulters (< {class_threshold}%) —"
+          f" {active_cls['name']}"
+      )
+      subj_marked_cnt = (
+          int(subj_summary_df["has_attendance"].sum())
+          if not subj_summary_df.empty
+          else 0
+      )
+
+      if subj_summary_df.empty or subj_marked_cnt == 0:
+        st.info(
+            f"No attendance uploaded for **{active_subject}** in"
+            f" **{active_cls['name']}** yet."
+        )
+      elif subj_defaulters_df.empty:
+        st.success(
+            f"No defaulters in **{active_subject}**! All tracked students"
+            f" meet or exceed {class_threshold}%."
+        )
+      else:
+        st.dataframe(
+            subj_defaulters_df[
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "parent_email",
+                    "present_units",
+                    "total_units",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "roll_no": "Roll No",
+                "name": "Student Name",
+                "email": "Student Email",
+                "parent_email": "Parent Email",
+                "present_units": st.column_config.NumberColumn(
+                    "Present", format="%.1f"
+                ),
+                "total_units": st.column_config.NumberColumn(
+                    "Total", format="%.1f"
+                ),
+                "attendance": st.column_config.NumberColumn(
+                    f"{active_subject} %", format="%.1f%%"
+                ),
+                "shortfall": st.column_config.NumberColumn(
+                    "Shortfall %", format="%.1f%%"
+                ),
+                "recovery_classes": st.column_config.NumberColumn(
+                    "Est. Classes Needed", format="%d"
+                ),
+            },
+        )
+
+        st.download_button(
+            f"Download {active_subject} Defaulters (CSV)",
+            data=subj_defaulters_df[
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "parent_email",
+                    "present_units",
+                    "total_units",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                    "status",
+                ]
+            ]
+            .to_csv(index=False)
+            .encode("utf-8"),
+            file_name=(
+                f"{active_cls['id']}_{active_subject.lower().replace(' ', '_')}_defaulters_{date.today()}.csv"
+            ),
+            mime="text/csv",
+            key=f"slot7_dl_defs_{active_cls['id']}_{active_subject}",
+            use_container_width=True,
+        )
+
+    with st.container(border=True):
+      st.subheader(
+          f"All Students Subject Breakdown — {active_subject}"
+          f" ({active_cls['name']})"
+      )
+      if not subj_summary_df.empty:
+        st.dataframe(
+            subj_summary_df[
+                [
+                    "roll_no",
+                    "name",
+                    "present_units",
+                    "total_units",
+                    "attendance",
+                    "shortfall",
+                    "status",
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "roll_no": "Roll No",
+                "name": "Student Name",
+                "present_units": st.column_config.NumberColumn(
+                    "Present", format="%.1f"
+                ),
+                "total_units": st.column_config.NumberColumn(
+                    "Total", format="%.1f"
+                ),
+                "attendance": st.column_config.NumberColumn(
+                    f"{active_subject} %", format="%.1f%%"
+                ),
+                "shortfall": st.column_config.NumberColumn(
+                    "Shortfall %", format="%.1f%%"
+                ),
+                "status": "Status",
+            },
+        )
+      else:
+        st.info("No students in this class yet. Add students in **Slot 06**.")
+
+# ------------------------------------------
+# SLOT 05: TRACE EMAILS
 # ------------------------------------------
 elif st.session_state.current_view == "slot_4":
+  render_quick_class_switcher(active_cls, key_prefix="slot4")
   history_list = [
       h for h in st.session_state.dispatch_history if isinstance(h, dict)
   ]
@@ -3599,7 +4393,7 @@ elif st.session_state.current_view == "slot_4":
     if not history_list:
       st.info(
           "No emails traced yet. Dispatches from **Slot 01**, **Slot 02**, **Slot"
-          " 03**, and **Slot 06** appear here automatically."
+          " 03**, and **Slot 07** appear here automatically."
       )
     else:
       hist_df = pd.DataFrame(history_list)
@@ -3693,9 +4487,10 @@ elif st.session_state.current_view == "slot_4":
           st.rerun()
 
 # ------------------------------------------
-# SLOT 05: ADDING STUDENT INFO
+# SLOT 06: ADDING STUDENT INFO
 # ------------------------------------------
 elif st.session_state.current_view == "slot_5":
+  render_quick_class_switcher(active_cls, key_prefix="slot5")
   left_s, right_s = st.columns([1.15, 1.35], gap="large")
   with left_s:
     with st.container(border=True):
@@ -3732,6 +4527,7 @@ elif st.session_state.current_view == "slot_5":
                 "total_units": 0.0,
                 "attendance_pct": 0.0,
                 "has_attendance": False,
+                "subjects": {},
             })
             save_persistent_data()
             st.success(f"Added {f_name.strip()} to {active_cls['name']}.")
@@ -3827,6 +4623,9 @@ elif st.session_state.current_view == "slot_5":
                       "has_attendance": bool(
                           prev.get("has_attendance", False)
                       ),
+                      "subjects": sanitize_subject_records(
+                          prev.get("subjects")
+                      ),
                   })
 
               if info_mode == "Merge / Update by Roll No":
@@ -3920,6 +4719,7 @@ elif st.session_state.current_view == "slot_5":
                       old.get("attendance_pct", 0.0) or 0.0
                   ),
                   "has_attendance": bool(old.get("has_attendance", False)),
+                  "subjects": sanitize_subject_records(old.get("subjects")),
               })
           active_cls["students"] = new_list
           save_persistent_data()
@@ -3929,9 +4729,10 @@ elif st.session_state.current_view == "slot_5":
         st.info(f"No students added to {active_cls['name']} yet.")
 
 # ------------------------------------------
-# SLOT 06: DEFAULTER LIST
+# SLOT 07: DEFAULTER LIST
 # ------------------------------------------
 elif st.session_state.current_view == "slot_3":
+  render_quick_class_switcher(active_cls, key_prefix="slot3")
   with st.container(border=True):
     st.subheader(f"Defaulter List — {active_cls['name']}")
     st.caption(
