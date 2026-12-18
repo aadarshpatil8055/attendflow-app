@@ -175,6 +175,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_1",
         "step": "01",
+        "circle_label": "Alerts",
         "tag": "ATTENDANCE ALERTS",
         "title": "Send Attendance Alert",
         "summary": (
@@ -201,6 +202,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_2",
         "step": "02",
+        "circle_label": "Personal",
         "tag": "PERSONAL & CLASS MAILS",
         "title": "Personal Notification Send Email",
         "summary": (
@@ -226,6 +228,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_6",
         "step": "03",
+        "circle_label": "Reminders",
         "tag": "DATE REMINDERS",
         "title": "Scheduled Reminders",
         "summary": (
@@ -252,6 +255,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_4",
         "step": "04",
+        "circle_label": "Trace Log",
         "tag": "DELIVERY AUDIT & LOGS",
         "title": "Trace Emails",
         "summary": (
@@ -273,6 +277,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_5",
         "step": "05",
+        "circle_label": "Roster",
         "tag": "STUDENT ROSTER",
         "title": "Adding Student Info",
         "summary": (
@@ -297,6 +302,7 @@ SLOTS_CONFIG = [
     {
         "id": "slot_3",
         "step": "06",
+        "circle_label": "Defaulters",
         "tag": "SHORTFALL ANALYTICS",
         "title": "Defaulter List",
         "summary": (
@@ -940,7 +946,6 @@ def execute_reminder_dispatch(
       smtp.starttls()
       smtp.login(sender_email, app_password)
 
-      # 1. Send Teacher Notification Email
       t_mapping = {
           "title": title_txt,
           "reminder_date": rem_date_str,
@@ -959,7 +964,6 @@ def execute_reminder_dispatch(
       except Exception as t_exc:
         errors.append(f"Teacher notification email failed: {t_exc}")
 
-      # 2. Send Reminder Emails to Students in chosen class(es)
       for cid in target_cids:
         c_obj = classes_map[cid]
         cname = str(c_obj.get("name", "Class")).strip()
@@ -1011,7 +1015,6 @@ def execute_reminder_dispatch(
             bucket["fail"] += 1
             errors.append(f"[{cname}] {s_name} ({s_email}): {s_exc}")
 
-    # Log to Trace Emails (Slot 04)
     today_str = str(date.today())
     teacher_note = (
         " + Teacher Notified"
@@ -1102,12 +1105,12 @@ def process_due_scheduled_reminders() -> list[str]:
           else "Teacher email failed"
       )
       notifications.append(
-          f"⏰ Due Reminder '{rem.get('title', 'Reminder')}' ({rem_date})"
+          f"Due Reminder '{rem.get('title', 'Reminder')}' ({rem_date})"
           f" triggered automatically: {t_msg} • Sent {ok} student reminder"
           f" email(s) ({fail} failed)."
       )
       for e in errs[:3]:
-        notifications.append(f"⚠️ {e}")
+        notifications.append(f"Warning: {e}")
 
   if any_changed:
     save_persistent_data()
@@ -1527,7 +1530,6 @@ def dispatch_defaulter_emails(
         p_email = str(student.get("parent_email") or "").strip()
         s_att = float(student.get("attendance", 0.0))
 
-        # 1. Parent Low-Attendance Alert ("Dear Parent of {name}, ...")
         if is_valid_email(p_email):
           try:
             p_subj = render_message_text(
@@ -1563,7 +1565,6 @@ def dispatch_defaulter_emails(
               f"{s_name} (Roll {s_roll}): missing or invalid Parent Email"
           )
 
-        # 2. Student Low-Attendance Warning ("Dear {name}, ...")
         if include_student_alert:
           if is_valid_email(s_email):
             try:
@@ -1788,7 +1789,7 @@ def render_app_password_manager(key_prefix: str) -> None:
   )
 
   with st.expander(
-      f"🔐 Gmail 16-Character App Password Manager ({masked_label} • {status_pill})",
+      f"Gmail 16-Character App Password Manager ({masked_label} • {status_pill})",
       expanded=not is_valid_16char_app_password(current_pw),
   ):
     st.caption(
@@ -1808,7 +1809,7 @@ def render_app_password_manager(key_prefix: str) -> None:
           value=True,
       )
       submitted = st.form_submit_button(
-          "💾 Update 16-Character App Password", type="primary"
+          "Update 16-Character App Password", type="primary"
       )
 
       if submitted:
@@ -1853,7 +1854,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
   current_id = active_cls["id"]
 
   with st.container(border=True):
-    st.markdown("#### 🏫 Active Class Setup")
+    st.markdown("#### Active Class Setup")
     c1, c2, c3, c4 = st.columns(
         [1.25, 1.45, 0.85, 1.15], vertical_alignment="bottom"
     )
@@ -1893,7 +1894,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
       )
 
     with c4:
-      with st.popover("➕ New / Delete Class", use_container_width=True):
+      with st.popover("New / Delete Class", use_container_width=True):
         new_cls_name = st.text_input(
             "New Class Name",
             placeholder="e.g., Grade 12 - Science",
@@ -1925,7 +1926,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
         if len(classes_map) > 1:
           st.divider()
           if st.button(
-              f"🗑️ Delete '{active_cls['name']}'",
+              f"Delete '{active_cls['name']}'",
               key=f"{key_prefix}_del_cls_btn",
               use_container_width=True,
           ):
@@ -1938,7 +1939,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
     sc1, sc2, sc3 = st.columns([1.3, 1.15, 2.25], vertical_alignment="center")
     with sc1:
       if st.button(
-          "💾 Save Class Details",
+          "Save Class Details",
           type="primary",
           key=f"{key_prefix}_save_class_details_{current_id}",
           use_container_width=True,
@@ -1956,7 +1957,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
         st.rerun()
     with sc2:
       if st.button(
-          "🔄 Clear %",
+          "Clear %",
           key=f"{key_prefix}_clear_pct_btn_{current_id}",
           use_container_width=True,
       ):
@@ -1974,7 +1975,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 # ==========================================
 st.set_page_config(
     page_title="AttendFlow • Class Teacher Studio",
-    page_icon="🌿",
+    page_icon="AF",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -2124,18 +2125,24 @@ st.markdown(
         align-items: center;
         gap: 1.05rem;
     }
-    .module-step-box {
-        min-width: 48px;
-        height: 48px;
-        border-radius: 13px;
+    .module-circle-icon {
+        width: 68px;
+        height: 68px;
+        min-width: 68px;
+        border-radius: 50%;
         background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 100%);
-        border: 1px solid #99f6e4;
+        border: 2px solid #0d9488;
         color: #065f46;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 1.08rem;
+        text-align: center;
+        padding: 0.3rem;
+        font-size: 0.72rem;
         font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: 0.01em;
+        box-shadow: 0 4px 12px -4px rgba(13, 148, 136, 0.35);
     }
     .module-tag {
         font-size: 0.72rem;
@@ -2158,10 +2165,30 @@ st.markdown(
         margin-bottom: 1rem;
     }
     .slot-guide-title {
-        font-size: 0.96rem;
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-size: 0.98rem;
         font-weight: 700;
         color: #065f46;
-        margin: 0 0 0.35rem 0;
+        margin: 0 0 0.45rem 0;
+    }
+    .slot-guide-circle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 52px;
+        height: 52px;
+        min-width: 52px;
+        border-radius: 50%;
+        background: #ccfbf1;
+        border: 2px solid #0d9488;
+        color: #065f46;
+        font-size: 0.65rem;
+        font-weight: 800;
+        line-height: 1.05;
+        text-align: center;
+        padding: 0.2rem;
     }
     .module-points {
         margin: 0;
@@ -2197,7 +2224,7 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">🌿 AttendFlow • Futuristic Teacher Studio</div>
+            <div class="login-pill">AttendFlow • Futuristic Teacher Studio</div>
             <h1 class="login-hero-title">Smart Attendance Alerts, Personal Mails &amp; Scheduled Reminders</h1>
             <p class="login-hero-sub">
                 Built for every teacher: drop marked attendance files in boxes,
@@ -2207,15 +2234,15 @@ if not st.session_state.logged_in:
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
-                    <strong>🔑 One-Time 16-Char App Password Setup</strong>
+                    <strong>One-Time 16-Char App Password Setup</strong>
                     Save your Gmail App Password once; sign in next time using only Gmail and Portal Password.
                 </div>
                 <div class="login-feature-item">
-                    <strong>📦 6 Focused Teacher Slots</strong>
+                    <strong>6 Focused Teacher Slots</strong>
                     01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Trace Emails • 05 Student Info • 06 Defaulter List.
                 </div>
                 <div class="login-feature-item">
-                    <strong>⏰ Automatic Date Reminders &amp; Separate Student/Parent Mails</strong>
+                    <strong>Automatic Date Reminders &amp; Separate Student/Parent Mails</strong>
                     Schedule reminders for specific or total classes, and send separate personalized messages to Students and Parents.
                 </div>
             </div>
@@ -2229,7 +2256,7 @@ if not st.session_state.logged_in:
 
   with right_auth:
     with st.container(border=True):
-      st.markdown("### 👋 Welcome to AttendFlow")
+      st.markdown("### Welcome to AttendFlow")
       st.caption(
           "Returning teachers sign in with **Gmail + Portal Password**. New"
           " teachers save their **16-character Gmail App Password** on first"
@@ -2268,7 +2295,7 @@ if not st.session_state.logged_in:
         clean_si_email = si_email.strip().lower()
 
         if st.button(
-            "🚀 Sign In with Gmail & Password",
+            "Sign In with Gmail & Password",
             type="primary",
             key="si_submit_btn",
             use_container_width=True,
@@ -2342,7 +2369,7 @@ if not st.session_state.logged_in:
         clean_ca_email = ca_email.strip().lower()
 
         if st.button(
-            "✨ Save App Password & Create Workspace",
+            "Save App Password & Create Workspace",
             type="primary",
             key="ca_submit_btn",
             use_container_width=True,
@@ -2421,7 +2448,7 @@ if not st.session_state.logged_in:
         cleaned_rp_app = normalize_app_password(rp_app_pass)
 
         if st.button(
-            "🔑 Save New Password & Sign In",
+            "Save New Password & Sign In",
             type="primary",
             key="rp_submit_btn",
             use_container_width=True,
@@ -2524,12 +2551,12 @@ if st.session_state.current_view == "hub":
       st.caption("Select a slot below to open it.")
     with tc2:
       if st.button(
-          "🔄 Clear %", key="hub_clear_pct_btn", use_container_width=True
+          "Clear %", key="hub_clear_pct_btn", use_container_width=True
       ):
         clear_active_class_percentages()
         st.rerun()
     with tc3:
-      if st.button("🚪 Logout", key="hub_logout_btn", use_container_width=True):
+      if st.button("Logout", key="hub_logout_btn", use_container_width=True):
         logout_teacher_session()
         st.rerun()
 
@@ -2564,9 +2591,9 @@ if st.session_state.current_view == "hub":
         st.markdown(
             f"""
             <div class="module-row-compact">
-                <div class="module-step-box">{slot['step']}</div>
+                <div class="module-circle-icon">{slot['circle_label']}</div>
                 <div>
-                    <div class="module-tag">{slot['tag']}</div>
+                    <div class="module-tag">SLOT {slot['step']} • {slot['tag']}</div>
                     <h3 class="module-title-only">{slot['title']}</h3>
                 </div>
             </div>
@@ -2575,7 +2602,7 @@ if st.session_state.current_view == "hub":
         )
       with c_right:
         if st.button(
-            f"Open Slot {slot['step']} →",
+            f"Open Slot {slot['step']}",
             type="primary",
             key=f"open_{slot['id']}_btn",
             use_container_width=True,
@@ -2598,7 +2625,7 @@ st.markdown(
     <div class="studio-banner">
         <div class="studio-banner-row">
             <div>
-                <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']}</div>
+                <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']} • {active_slot_meta['circle_label']}</div>
                 <h1 class="studio-title">{active_slot_meta['title']}</h1>
             </div>
             <span class="studio-badge">{active_cls['name']} • Limit &lt; {class_threshold}%</span>
@@ -2612,7 +2639,7 @@ nav_cols = st.columns(
     [1.1, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72, 0.82, 0.82], gap="small"
 )
 with nav_cols[0]:
-  if st.button("⬅️ All Slots", key="sp_nav_hub", use_container_width=True):
+  if st.button("All Slots", key="sp_nav_hub", use_container_width=True):
     st.session_state.current_view = "hub"
     st.rerun()
 
@@ -2629,12 +2656,12 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
       st.rerun()
 
 with nav_cols[7]:
-  if st.button("🔄 Clear %", key="sp_clear_pct_btn", use_container_width=True):
+  if st.button("Clear %", key="sp_clear_pct_btn", use_container_width=True):
     clear_active_class_percentages()
     st.rerun()
 
 with nav_cols[8]:
-  if st.button("🚪 Logout", key="sp_logout_btn", use_container_width=True):
+  if st.button("Logout", key="sp_logout_btn", use_container_width=True):
     logout_teacher_session()
     st.rerun()
 
@@ -2653,7 +2680,10 @@ slot_points_html = "".join(f"<li>{pt}</li>" for pt in active_slot_meta["points"]
 st.markdown(
     f"""
     <div class="slot-guide-box">
-        <div class="slot-guide-title">ℹ️ About Slot {active_slot_meta['step']}: {active_slot_meta['title']}</div>
+        <div class="slot-guide-title">
+            <span class="slot-guide-circle">{active_slot_meta['circle_label']}</span>
+            <span>About Slot {active_slot_meta['step']}: {active_slot_meta['title']}</span>
+        </div>
         <p style="margin: 0 0 0.45rem 0; color: #334155; font-size: 0.9rem;">{active_slot_meta['summary']}</p>
         <ul class="module-points">{slot_points_html}</ul>
     </div>
@@ -2672,7 +2702,7 @@ class_students = active_cls.get("students", [])
 # ------------------------------------------
 if st.session_state.current_view == "slot_1":
   with st.container(border=True):
-    st.subheader("📦 Marked Attendance Upload Boxes")
+    st.subheader("Marked Attendance Upload Boxes")
     st.caption(
         f"Drop marked attendance files (.csv or .xlsx) for"
         f" **{active_cls['name']}**. Low-attendance alerts automatically send"
@@ -2724,7 +2754,7 @@ if st.session_state.current_view == "slot_1":
     )
 
     if st.button(
-        f"📊 Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
+        f"Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
         " File(s))",
         type="primary",
         key=f"calc_marked_att_btn_{active_cls['id']}",
@@ -2773,7 +2803,7 @@ if st.session_state.current_view == "slot_1":
         st.warning("No valid attendance rows found in the uploaded files.")
 
   with st.container(border=True):
-    st.subheader("✉️ Automatic Low-Attendance Alert Templates (Student & Parent)")
+    st.subheader("Automatic Low-Attendance Alert Templates (Student & Parent)")
     st.caption(
         "Default templates are separate and automatic—edit either message"
         " anytime. Placeholders: `{name}`, `{class_name}`, `{roll_no}`,"
@@ -2782,7 +2812,7 @@ if st.session_state.current_view == "slot_1":
 
     tpl_col_s, tpl_col_p = st.columns(2, gap="large")
     with tpl_col_s:
-      st.markdown("#### 🎓 Student Low-Attendance Template (`Dear {name}`)")
+      st.markdown("#### Student Low-Attendance Template (`Dear {name}`)")
       stud_subj_in = st.text_input(
           "Student Alert Subject",
           value=st.session_state.student_subject_template,
@@ -2798,9 +2828,7 @@ if st.session_state.current_view == "slot_1":
       )
 
     with tpl_col_p:
-      st.markdown(
-          "#### 👨‍👩‍👧 Parent Low-Attendance Template (`Dear Parent of {name}`)"
-      )
+      st.markdown("#### Parent Low-Attendance Template (`Dear Parent of {name}`)")
       par_subj_in = st.text_input(
           "Parent Alert Subject",
           value=st.session_state.subject_template,
@@ -2830,11 +2858,11 @@ if st.session_state.current_view == "slot_1":
     )
 
     with st.expander(
-        f"👁️ Live Rendered Preview (Sample: {sample_name})", expanded=False
+        f"Live Rendered Preview (Sample: {sample_name})", expanded=False
     ):
       pv_s, pv_p = st.columns(2, gap="large")
       with pv_s:
-        st.markdown("**🎓 Student Email (`Dear " + sample_name + "`):**")
+        st.markdown("**Student Email (`Dear " + sample_name + "`):**")
         st.markdown(
             "*Subject:*"
             f" {render_message_text(stud_subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
@@ -2850,11 +2878,7 @@ if st.session_state.current_view == "slot_1":
             )
         )
       with pv_p:
-        st.markdown(
-            "**👨‍👩‍👧 Parent Email (`Dear Parent of "
-            + sample_name
-            + "`):**"
-        )
+        st.markdown("**Parent Email (`Dear Parent of " + sample_name + "`):**")
         st.markdown(
             "*Subject:*"
             f" {render_message_text(par_subj_in, sample_name, sample_att, class_threshold, active_cls['name'], sample_roll)}"
@@ -2873,7 +2897,7 @@ if st.session_state.current_view == "slot_1":
     b1, b2 = st.columns(2)
     with b1:
       if st.button(
-          "💾 Save Student & Parent Alert Templates",
+          "Save Student & Parent Alert Templates",
           key="save_tpl_btn_slot1",
           use_container_width=True,
       ):
@@ -2886,7 +2910,7 @@ if st.session_state.current_view == "slot_1":
 
     with b2:
       if st.button(
-          f"📧 Send Alert to {len(defaulters_df)} Defaulter(s) Now",
+          f"Send Alert to {len(defaulters_df)} Defaulter(s) Now",
           type="primary",
           key=f"manual_send_slot1_btn_{active_cls['id']}",
           disabled=defaulters_df.empty,
@@ -3026,14 +3050,14 @@ elif st.session_state.current_view == "slot_2":
         )
       with sc_col2:
         st.button(
-            "☑️ All Classes",
+            "All Classes",
             key="slot2_select_all_btn",
             on_click=_select_all_classes_slot2,
             use_container_width=True,
         )
       with sc_col3:
         st.button(
-            "🎯 Active Class",
+            "Active Class",
             key="slot2_active_only_btn",
             on_click=_select_active_class_slot2,
             use_container_width=True,
@@ -3058,9 +3082,9 @@ elif st.session_state.current_view == "slot_2":
     )
     with p_btn_col:
       btn_lbl = (
-          "✅ Parent Included"
+          "Parent Included"
           if st.session_state.include_parent_in_personal
-          else "👨‍👩‍👧 Include Parent"
+          else "Include Parent"
       )
       if st.button(
           btn_lbl,
@@ -3153,7 +3177,7 @@ elif st.session_state.current_view == "slot_2":
 
     with ed_col_student:
       with st.container(border=True):
-        st.markdown("#### 🎓 Student Email Editor (`Dear {name}`)")
+        st.markdown("#### Student Email Editor (`Dear {name}`)")
         st.caption("Sent to each selected student's **Student Email**.")
         student_subject = st.text_input(
             "Student Email Subject",
@@ -3174,7 +3198,7 @@ elif st.session_state.current_view == "slot_2":
     if include_parent_active and ed_col_parent is not None:
       with ed_col_parent:
         with st.container(border=True):
-          st.markdown("#### 👨‍👩‍👧 Parent Email Editor (`Dear Parent of {name}`)")
+          st.markdown("#### Parent Email Editor (`Dear Parent of {name}`)")
           st.caption("Sent to each selected student's **Parent Email**.")
           parent_subject = st.text_input(
               "Parent Email Subject",
@@ -3221,34 +3245,30 @@ elif st.session_state.current_view == "slot_2":
       return out
 
     with st.expander(
-        f"👁️ Live Rendered Preview (Sample: {sample_rep['name']})",
+        f"Live Rendered Preview (Sample: {sample_rep['name']})",
         expanded=False,
     ):
       if include_parent_active:
         pv1, pv2 = st.columns(2, gap="large")
         with pv1:
-          st.markdown(
-              "**🎓 Student Version (`Dear " + sample_rep["name"] + "`):**"
-          )
+          st.markdown("**Student Version (`Dear " + sample_rep["name"] + "`):**")
           st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
           st.text(_preview_fill(student_body))
         with pv2:
           st.markdown(
-              "**👨‍👩‍👧 Parent Version (`Dear Parent of "
+              "**Parent Version (`Dear Parent of "
               + sample_rep["name"]
               + "`):**"
           )
           st.markdown(f"*Subject:* {_preview_fill(parent_subject)}")
           st.text(_preview_fill(parent_body))
       else:
-        st.markdown(
-            "**🎓 Student Version (`Dear " + sample_rep["name"] + "`):**"
-        )
+        st.markdown("**Student Version (`Dear " + sample_rep["name"] + "`):**")
         st.markdown(f"*Subject:* {_preview_fill(student_subject)}")
         st.text(_preview_fill(student_body))
 
     if st.button(
-        "📨 Send Personal Notification"
+        "Send Personal Notification"
         f" ({len(deliverable_addresses)} email(s))",
         type="primary",
         key="slot2_send_personal_btn",
@@ -3293,7 +3313,7 @@ elif st.session_state.current_view == "slot_6":
   all_class_ids = list(classes_map.keys())
 
   with st.container(border=True):
-    st.subheader("⏰ Create Scheduled Reminder")
+    st.subheader("Create Scheduled Reminder")
     st.caption(
         "Set a reminder for a specific date and choose **Specific Class(es)**"
         " or **Total Classes (All Classes)**. When that date arrives, a"
@@ -3357,7 +3377,7 @@ elif st.session_state.current_view == "slot_6":
     ed_s_col, ed_t_col = st.columns(2, gap="large")
     with ed_s_col:
       with st.container(border=True):
-        st.markdown("#### 🎓 Student Reminder Email (`Dear {name}`)")
+        st.markdown("#### Student Reminder Email (`Dear {name}`)")
         st.caption(
             "Placeholders: `{name}`, `{class_name}`, `{roll_no}`, `{title}`,"
             " `{reminder_date}`"
@@ -3373,8 +3393,8 @@ elif st.session_state.current_view == "slot_6":
                 "Dear {name},\n\n"
                 "This is an automated reminder for {class_name} (Roll No:"
                 " {roll_no}) regarding:\n"
-                "• Event / Task: {title}\n"
-                "• Scheduled Date: {reminder_date}\n\n"
+                "- Event / Task: {title}\n"
+                "- Scheduled Date: {reminder_date}\n\n"
                 "Please be prepared on time.\n\n"
                 "Regards,\nClass Teacher"
             ),
@@ -3384,7 +3404,7 @@ elif st.session_state.current_view == "slot_6":
 
     with ed_t_col:
       with st.container(border=True):
-        st.markdown("#### 👩‍🏫 Teacher Notification Email")
+        st.markdown("#### Teacher Notification Email")
         st.caption(
             "Placeholders: `{title}`, `{reminder_date}`, `{classes_summary}`,"
             " `{student_count}`"
@@ -3409,7 +3429,7 @@ elif st.session_state.current_view == "slot_6":
         )
 
     if st.button(
-        "⏰ Save Scheduled Reminder",
+        "Save Scheduled Reminder",
         type="primary",
         key="slot6_save_rem_btn",
         use_container_width=True,
@@ -3448,7 +3468,6 @@ elif st.session_state.current_view == "slot_6":
         }
         st.session_state.scheduled_reminders.insert(0, new_rem)
 
-        # If scheduled date is today or earlier, dispatch immediately
         if str(rem_date) <= str(date.today()):
           with st.spinner(
               "Reminder date is today — notifying teacher & sending student"
@@ -3482,10 +3501,10 @@ elif st.session_state.current_view == "slot_6":
   with st.container(border=True):
     hdr_c1, hdr_c2 = st.columns([2.5, 1.1], vertical_alignment="center")
     with hdr_c1:
-      st.subheader("📋 Scheduled & Sent Reminders")
+      st.subheader("Scheduled & Sent Reminders")
     with hdr_c2:
       if st.button(
-          "🔄 Check Due Reminders Now",
+          "Check Due Reminders Now",
           key="slot6_check_due_now_btn",
           use_container_width=True,
       ):
@@ -3526,15 +3545,14 @@ elif st.session_state.current_view == "slot_6":
       for idx, r_item in enumerate(reminders_list):
         rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
         with rc1:
-          badge_icon = "✅" if r_item.get("status") == "Sent" else "⏳"
           st.markdown(
-              f"{badge_icon} **{r_item.get('title', 'Reminder')}** — Date:"
+              f"**{r_item.get('title', 'Reminder')}** — Date:"
               f" `{r_item.get('reminder_date', '')}` •"
               f" *{r_item.get('class_names', '')}* ({r_item.get('status', 'Scheduled')})"
           )
         with rc2:
           if st.button(
-              "📨 Send Now",
+              "Send Now",
               key=f"slot6_send_now_{r_item.get('id', idx)}",
               use_container_width=True,
           ):
@@ -3559,7 +3577,7 @@ elif st.session_state.current_view == "slot_6":
             st.rerun()
         with rc3:
           if st.button(
-              "🗑️ Delete",
+              "Delete",
               key=f"slot6_del_rem_{r_item.get('id', idx)}",
               use_container_width=True,
           ):
@@ -3657,7 +3675,7 @@ elif st.session_state.current_view == "slot_4":
       ex_col1, ex_col2 = st.columns([1.5, 1.0])
       with ex_col1:
         st.download_button(
-            "⬇️ Download Email Trace Log (CSV)",
+            "Download Email Trace Log (CSV)",
             data=filtered_hist[display_cols].to_csv(index=False).encode("utf-8"),
             file_name=f"trace_emails_log_{date.today()}.csv",
             mime="text/csv",
@@ -3666,7 +3684,7 @@ elif st.session_state.current_view == "slot_4":
         )
       with ex_col2:
         if st.button(
-            "🗑️ Clear Trace History",
+            "Clear Trace History",
             key="clear_trace_history_btn",
             use_container_width=True,
         ):
@@ -3693,7 +3711,7 @@ elif st.session_state.current_view == "slot_5":
         f_parent_email = st.text_input(
             "Parent Email ID *", placeholder="rohan.parent@example.com"
         )
-        if st.form_submit_button("➕ Add Student", type="primary"):
+        if st.form_submit_button("Add Student", type="primary"):
           if (
               not f_name.strip()
               or not f_email.strip()
@@ -3720,7 +3738,7 @@ elif st.session_state.current_view == "slot_5":
             st.rerun()
 
     with st.container(border=True):
-      st.subheader("📥 Bulk Upload Student Info (.csv / .xlsx)")
+      st.subheader("Bulk Upload Student Info (.csv / .xlsx)")
       st.caption(
           f"Upload a spreadsheet for **{active_cls['name']}** with `name`,"
           " `email`, `parent_email`, and optional `roll_no`."
@@ -3752,7 +3770,7 @@ elif st.session_state.current_view == "slot_5":
           )
 
         if st.button(
-            "📥 Import Student Info",
+            "Import Student Info",
             type="primary",
             key=f"import_student_info_btn_{active_cls['id']}",
             use_container_width=True,
@@ -3864,7 +3882,7 @@ elif st.session_state.current_view == "slot_5":
             key=f"dir_editor_{active_cls['id']}",
         )
         if st.button(
-            "💾 Save Student Details",
+            "Save Student Details",
             type="primary",
             key=f"save_dir_btn_{active_cls['id']}",
             use_container_width=True,
@@ -3970,7 +3988,7 @@ elif st.session_state.current_view == "slot_3":
       d_col1, d_col2 = st.columns(2)
       with d_col1:
         st.download_button(
-            "⬇️ Download Defaulter List (CSV)",
+            "Download Defaulter List (CSV)",
             data=defaulters_df[
                 [
                     "roll_no",
@@ -3994,7 +4012,7 @@ elif st.session_state.current_view == "slot_3":
         )
       with d_col2:
         if st.button(
-            "📧 Send Student & Parent Alerts to"
+            "Send Student & Parent Alerts to"
             f" {len(defaulters_df)} Defaulter(s)",
             type="primary",
             key=f"send_defaulters_slot3_btn_{active_cls['id']}",
