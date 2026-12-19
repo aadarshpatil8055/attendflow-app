@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import smtplib
+from zoneinfo import ZoneInfo
 from cryptography.fernet import Fernet, InvalidToken
 import pandas as pd
 import streamlit as st
@@ -20,6 +21,16 @@ except Exception:
 
 STATE_FILE = Path("teacher_portal_data.json")
 LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
+IST_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def ist_now() -> datetime:
+  return datetime.now(IST_TZ)
+
+
+def ist_today() -> date:
+  return ist_now().date()
+
 
 DEFAULT_STUDENT_ALERT_SUBJECT = "Low Attendance Warning ({class_name}): {name}"
 DEFAULT_STUDENT_ALERT_BODY = (
@@ -1022,7 +1033,7 @@ def clear_active_class_percentages() -> None:
   save_persistent_data()
   st.session_state.last_banner_msg = (
       f"Cleared calculated overall attendance for [{preserved_name}] at"
-      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and subject"
+      f" {ist_now().strftime('%I:%M:%S %p')} IST — student info and subject"
       " records kept."
   )
 
@@ -1044,7 +1055,7 @@ def clear_subject_attendance(class_obj: dict, subject_name: str) -> None:
   save_persistent_data()
   st.session_state.last_banner_msg = (
       f"Cleared calculated attendance for [{preserved_name} • {clean_subj}] at"
-      f" {datetime.now().strftime('%I:%M:%S %p')} — student info and other"
+      f" {ist_now().strftime('%I:%M:%S %p')} IST — student info and other"
       " subjects kept."
   )
 
@@ -1069,7 +1080,7 @@ def render_message_text(
       "name": str(student_name),
       "attendance": f"{float(attendance):.1f}",
       "threshold": str(threshold),
-      "date": str(date.today()),
+      "date": str(ist_today()),
       "class_name": str(class_name),
       "roll_no": str(roll_no),
       "subject_name": str(subject_name),
@@ -1111,7 +1122,7 @@ def execute_reminder_dispatch(
     ]
 
   title_txt = str(rem_item.get("title", "Class Reminder")).strip()
-  rem_date_str = str(rem_item.get("reminder_date", str(date.today()))).strip()
+  rem_date_str = str(rem_item.get("reminder_date", str(ist_today()))).strip()
   stud_subj_tpl = str(
       rem_item.get("student_subject", "Reminder: {title} ({reminder_date})")
   )
@@ -1171,10 +1182,11 @@ def execute_reminder_dispatch(
       smtp.starttls()
       smtp.login(sender_email, app_password)
 
+      today_ist_str = str(ist_today())
       t_mapping = {
           "title": title_txt,
           "reminder_date": rem_date_str,
-          "date": str(date.today()),
+          "date": today_ist_str,
           "classes_summary": classes_summary,
           "student_count": str(total_valid_students),
       }
@@ -1223,7 +1235,7 @@ def execute_reminder_dispatch(
               "roll_no": s_roll,
               "title": title_txt,
               "reminder_date": rem_date_str,
-              "date": str(date.today()),
+              "date": today_ist_str,
           }
           try:
             msg_s = EmailMessage()
@@ -1240,7 +1252,8 @@ def execute_reminder_dispatch(
             bucket["fail"] += 1
             errors.append(f"[{cname}] {s_name} ({s_email}): {s_exc}")
 
-    today_str = str(date.today())
+    today_str = str(ist_today())
+    ts_str = ist_now().strftime("%Y-%m-%d %H:%M IST")
     teacher_note = (
         " + Teacher Notified"
         if teacher_notified
@@ -1250,7 +1263,7 @@ def execute_reminder_dispatch(
       st.session_state.dispatch_history.insert(
           0,
           {
-              "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+              "timestamp": ts_str,
               "mail_type": "Scheduled Reminder",
               "class_name": classes_summary,
               "date": today_str,
@@ -1271,7 +1284,7 @@ def execute_reminder_dispatch(
         st.session_state.dispatch_history.insert(
             0,
             {
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "timestamp": ts_str,
                 "mail_type": "Scheduled Reminder",
                 "class_name": cname,
                 "date": today_str,
@@ -1289,7 +1302,7 @@ def execute_reminder_dispatch(
 
 
 def process_due_scheduled_reminders() -> list[str]:
-  """Automatically checks and dispatches any pending reminders whose scheduled date <= today."""
+  """Automatically checks and dispatches any pending reminders whose scheduled date <= today (IST)."""
   if not st.session_state.get("logged_in"):
     return []
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
@@ -1303,7 +1316,7 @@ def process_due_scheduled_reminders() -> list[str]:
   if not isinstance(reminders, list) or not reminders:
     return []
 
-  today_iso = str(date.today())
+  today_iso = str(ist_today())
   notifications: list[str] = []
   any_changed = False
 
@@ -1318,7 +1331,7 @@ def process_due_scheduled_reminders() -> list[str]:
           rem, trigger_reason=f"Auto Due Date ({rem_date})"
       )
       rem["status"] = "Sent"
-      rem["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+      rem["sent_at"] = ist_now().strftime("%Y-%m-%d %H:%M IST")
       rem["last_result"] = (
           f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
           f" {ok}, Failed: {fail}"
@@ -1971,7 +1984,7 @@ def dispatch_defaulter_emails(
   errors: list[str] = []
   threshold = int(class_obj.get("threshold", 75))
   class_name = str(class_obj.get("name", "Class"))
-  today_str = str(date.today())
+  today_str = str(ist_today())
 
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
   app_password = normalize_app_password(
@@ -2085,7 +2098,7 @@ def dispatch_defaulter_emails(
   st.session_state.dispatch_history.insert(
       0,
       {
-          "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+          "timestamp": ist_now().strftime("%Y-%m-%d %H:%M IST"),
           "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
@@ -2119,7 +2132,7 @@ def dispatch_subject_defaulter_emails(
   threshold = int(class_obj.get("threshold", 75))
   class_name = str(class_obj.get("name", "Class"))
   clean_subj = normalize_subject_name(subject_name)
-  today_str = str(date.today())
+  today_str = str(ist_today())
 
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
   app_password = normalize_app_password(
@@ -2234,7 +2247,7 @@ def dispatch_subject_defaulter_emails(
   st.session_state.dispatch_history.insert(
       0,
       {
-          "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+          "timestamp": ist_now().strftime("%Y-%m-%d %H:%M IST"),
           "mail_type": "Attendance Alert",
           "class_name": class_name,
           "date": today_str,
@@ -2281,7 +2294,7 @@ def send_personal_notification_emails(
         ],
     )
 
-  today_str = str(date.today())
+  today_str = str(ist_today())
   per_class_stats: dict[str, dict] = {}
 
   def _render_personal(tpl: str, rep: dict[str, str]) -> str:
@@ -2372,6 +2385,7 @@ def send_personal_notification_emails(
                 " selected, but Parent Email is missing or invalid"
             )
 
+      ts_str = ist_now().strftime("%Y-%m-%d %H:%M IST")
       parent_tag = " + Parents" if include_parent else ""
       for cname, st_info in per_class_stats.items():
         recip_preview = ", ".join(st_info["names"][:5])
@@ -2380,7 +2394,7 @@ def send_personal_notification_emails(
         st.session_state.dispatch_history.insert(
             0,
             {
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "timestamp": ts_str,
                 "mail_type": "Personal Notification",
                 "class_name": cname,
                 "date": today_str,
@@ -2571,7 +2585,7 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
             use_container_width=True,
         ):
           clean_n = new_cls_name.strip() or f"Class {len(classes_map) + 1}"
-          new_id = f"class_{int(datetime.now().timestamp() * 1000)}"
+          new_id = f"class_{int(ist_now().timestamp() * 1000)}"
           classes_map[new_id] = make_default_class(
               new_id,
               clean_n,
@@ -3270,7 +3284,7 @@ if st.session_state.current_view == "hub":
               <div>
                   <div class="studio-brand">AttendFlow • Class Teacher Hub • {active_cls['name']}</div>
                   <h1 class="studio-title">Workspace Slots</h1>
-                  <p class="studio-sub">Signed in as <strong>{st.session_state.teacher_email}</strong> • Active Class: <strong>{active_cls['name']}</strong> ({len(st.session_state.classes)} total classes)</p>
+                  <p class="studio-sub">Signed in as <strong>{st.session_state.teacher_email}</strong> • Active Class: <strong>{active_cls['name']}</strong> ({len(st.session_state.classes)} total classes) • Timezone: <strong>IST (Asia/Kolkata)</strong></p>
               </div>
               <span class="studio-badge">Alert Limit: &lt; {class_threshold}%</span>
           </div>
@@ -3724,6 +3738,7 @@ elif st.session_state.current_view == "slot_2":
   render_quick_class_switcher(active_cls, key_prefix="slot2")
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
+  today_ist_str = str(ist_today())
 
   with st.container(border=True):
     st.subheader("Personal Notification Send Email")
@@ -3938,7 +3953,7 @@ elif st.session_state.current_view == "slot_2":
             value=preset_cfg["student_subject"].format(
                 name="{name}",
                 class_name=active_cls["name"],
-                date=str(date.today()),
+                date=today_ist_str,
             ),
             key=f"slot2_student_subj_{preset_choice}",
         )
@@ -3959,7 +3974,7 @@ elif st.session_state.current_view == "slot_2":
               value=preset_cfg["parent_subject"].format(
                   name="{name}",
                   class_name=active_cls["name"],
-                  date=str(date.today()),
+                  date=today_ist_str,
               ),
               key=f"slot2_parent_subj_{preset_choice}",
           )
@@ -3973,7 +3988,7 @@ elif st.session_state.current_view == "slot_2":
       parent_subject = preset_cfg["parent_subject"].format(
           name="{name}",
           class_name=active_cls["name"],
-          date=str(date.today()),
+          date=today_ist_str,
       )
       parent_body = preset_cfg["parent_body"]
 
@@ -3989,7 +4004,7 @@ elif st.session_state.current_view == "slot_2":
         "name": str(sample_student.get("name", "Student")).strip(),
         "roll_no": str(sample_student.get("roll_no", "101")).strip(),
         "class_name": sample_cls_name,
-        "date": str(date.today()),
+        "date": today_ist_str,
     }
 
     def _preview_fill(txt: str) -> str:
@@ -4066,13 +4081,14 @@ elif st.session_state.current_view == "slot_6":
   render_quick_class_switcher(active_cls, key_prefix="slot6")
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
+  today_ist = ist_today()
 
   with st.container(border=True):
     st.subheader("Create Scheduled Reminder")
     st.caption(
-        "Set a reminder for a specific date and choose **Specific Class(es)**"
-        " or **Total Classes (All Classes)**. When that date arrives, a"
-        " notification email is sent to you (**"
+        "Set a reminder for a specific date (IST) and choose **Specific"
+        " Class(es)** or **Total Classes (All Classes)**. When that date"
+        " arrives, a notification email is sent to you (**"
         + st.session_state.teacher_email
         + "**) and reminder emails are sent to all students in the selected"
         " class(es)."
@@ -4087,8 +4103,8 @@ elif st.session_state.current_view == "slot_6":
       )
     with r_top2:
       rem_date = st.date_input(
-          "Reminder Date *",
-          value=date.today(),
+          "Reminder Date (IST) *",
+          value=today_ist,
           key="slot6_rem_date",
       )
 
@@ -4198,7 +4214,7 @@ elif st.session_state.current_view == "slot_6":
       elif not rem_teach_subj.strip() or not rem_teach_body.strip():
         st.warning("Please enter Teacher Notification Subject and Message.")
       else:
-        rem_id = f"rem_{int(datetime.now().timestamp() * 1000)}"
+        rem_id = f"rem_{int(ist_now().timestamp() * 1000)}"
         new_rem = {
             "id": rem_id,
             "title": rem_title.strip(),
@@ -4213,999 +4229,4 @@ elif st.session_state.current_view == "slot_6":
                 else ", ".join(classes_map[c]["name"] for c in chosen_rem_cids)
             ),
             "student_subject": rem_stud_subj.strip(),
-            "student_body": rem_stud_body.strip(),
-            "teacher_subject": rem_teach_subj.strip(),
-            "teacher_body": rem_teach_body.strip(),
-            "status": "Scheduled",
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "sent_at": "",
-            "last_result": "Waiting for scheduled date",
-        }
-        st.session_state.scheduled_reminders.insert(0, new_rem)
-
-        if str(rem_date) <= str(date.today()):
-          with st.spinner(
-              "Reminder date is today — notifying teacher & sending student"
-              " reminders..."
-          ):
-            ok, fail, t_ok, errs = execute_reminder_dispatch(
-                new_rem, trigger_reason=f"Due Date ({rem_date})"
-            )
-          new_rem["status"] = "Sent"
-          new_rem["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-          new_rem["last_result"] = (
-              f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
-              f" {ok}, Failed: {fail}"
-          )
-          save_persistent_data()
-          st.success(
-              f"Reminder '{rem_title.strip()}' triggered immediately! Teacher"
-              f" notified: {'Yes' if t_ok else 'No'} • Sent {ok} student"
-              f" reminder(s) ({fail} failed)."
-          )
-          for e in errs[:5]:
-            st.warning(e)
-        else:
-          save_persistent_data()
-          st.success(
-              f"Scheduled reminder '{rem_title.strip()}' for **{rem_date}**"
-              f" ({new_rem['class_names']})."
-          )
-        st.rerun()
-
-  with st.container(border=True):
-    hdr_c1, hdr_c2 = st.columns([2.5, 1.1], vertical_alignment="center")
-    with hdr_c1:
-      st.subheader("Scheduled & Sent Reminders")
-    with hdr_c2:
-      if st.button(
-          "Check Due Reminders Now",
-          key="slot6_check_due_now_btn",
-          use_container_width=True,
-      ):
-        triggered_msgs = process_due_scheduled_reminders()
-        if triggered_msgs:
-          for m in triggered_msgs:
-            st.success(m)
-        else:
-          st.info("No reminders due today or earlier.")
-
-    reminders_list = [
-        r
-        for r in st.session_state.get("scheduled_reminders", [])
-        if isinstance(r, dict)
-    ]
-
-    if not reminders_list:
-      st.info(
-          "No reminders scheduled yet. Use the form above to schedule a"
-          " reminder for a specific date."
-      )
-    else:
-      rem_df = pd.DataFrame([
-          {
-              "Reminder Date": r.get("reminder_date", ""),
-              "Title": r.get("title", ""),
-              "Scope": r.get("scope_mode", ""),
-              "Target Classes": r.get("class_names", ""),
-              "Status": r.get("status", "Scheduled"),
-              "Delivery Summary": r.get("last_result", ""),
-          }
-          for r in reminders_list
-      ])
-      st.dataframe(rem_df, use_container_width=True, hide_index=True)
-
-      st.divider()
-      st.caption("Manage Individual Reminders (Send Now or Delete):")
-      for idx, r_item in enumerate(reminders_list):
-        rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
-        with rc1:
-          st.markdown(
-              f"**{r_item.get('title', 'Reminder')}** — Date:"
-              f" `{r_item.get('reminder_date', '')}` •"
-              f" *{r_item.get('class_names', '')}* ({r_item.get('status', 'Scheduled')})"
-          )
-        with rc2:
-          if st.button(
-              "Send Now",
-              key=f"slot6_send_now_{r_item.get('id', idx)}",
-              use_container_width=True,
-          ):
-            with st.spinner("Sending teacher notification & student reminders..."):
-              ok, fail, t_ok, errs = execute_reminder_dispatch(
-                  r_item, trigger_reason="Manual Reminder Trigger"
-              )
-            r_item["status"] = "Sent"
-            r_item["sent_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            r_item["last_result"] = (
-                f"Teacher Notified: {'Yes' if t_ok else 'No'} | Students Sent:"
-                f" {ok}, Failed: {fail}"
-            )
-            save_persistent_data()
-            st.success(
-                f"Sent '{r_item.get('title')}' — Teacher notified:"
-                f" {'Yes' if t_ok else 'No'} • Students sent: {ok} ({fail}"
-                " failed)."
-            )
-            for e in errs[:5]:
-              st.warning(e)
-            st.rerun()
-        with rc3:
-          if st.button(
-              "Delete",
-              key=f"slot6_del_rem_{r_item.get('id', idx)}",
-              use_container_width=True,
-          ):
-            st.session_state.scheduled_reminders.pop(idx)
-            save_persistent_data()
-            st.rerun()
-
-# ------------------------------------------
-# SLOT 04 (IN BETWEEN 03 & 05): SUBJECT PERFORMANCE & DEFAULTERS
-# ------------------------------------------
-elif st.session_state.current_view == "slot_7":
-  render_quick_class_switcher(active_cls, key_prefix="slot7")
-  class_subjects: list[str] = active_cls.setdefault("subjects", [])
-
-  current_subj = normalize_subject_name(
-      st.session_state.get("slot7_selected_subject", "")
-  )
-  if current_subj and current_subj.lower() not in {
-      str(x).strip().lower() for x in class_subjects
-  }:
-    current_subj = ""
-  if not current_subj and class_subjects:
-    current_subj = class_subjects[0]
-  st.session_state.slot7_selected_subject = current_subj
-
-  with st.container(border=True):
-    st.subheader(f"Manage Class Subjects — {active_cls['name']}")
-    st.caption(
-        "Add or remove subjects for the selected class. Subjects are stored"
-        " per class and switch automatically when you change classes."
-    )
-
-    sm_col1, sm_col2, sm_col3 = st.columns(
-        [1.7, 0.85, 1.75], vertical_alignment="bottom"
-    )
-    with sm_col1:
-      new_subj_input = st.text_input(
-          "New Subject Name",
-          placeholder="e.g., Data Structures / Biology",
-          key=f"slot7_new_subj_input_{active_cls['id']}",
-      )
-    with sm_col2:
-      if st.button(
-          "Add Subject",
-          type="primary",
-          key=f"slot7_add_subj_btn_{active_cls['id']}",
-          use_container_width=True,
-      ):
-        ok_add, msg_add = add_subject_to_class(active_cls, new_subj_input)
-        if ok_add:
-          st.session_state.slot7_selected_subject = normalize_subject_name(
-              new_subj_input
-          )
-          save_persistent_data()
-          st.success(msg_add)
-          st.rerun()
-        else:
-          st.warning(msg_add)
-
-    with sm_col3:
-      if class_subjects:
-        del_col1, del_col2 = st.columns(
-            [1.6, 0.85], vertical_alignment="bottom"
-        )
-        with del_col1:
-          subj_to_delete = st.selectbox(
-              "Remove Subject",
-              options=class_subjects,
-              key=f"slot7_del_subj_select_{active_cls['id']}",
-          )
-        with del_col2:
-          if st.button(
-              "Delete",
-              key=f"slot7_del_subj_btn_{active_cls['id']}",
-              use_container_width=True,
-          ):
-            ok_del, msg_del = delete_subject_from_class(
-                active_cls, subj_to_delete
-            )
-            if ok_del:
-              if (
-                  st.session_state.slot7_selected_subject.lower()
-                  == str(subj_to_delete).strip().lower()
-              ):
-                st.session_state.slot7_selected_subject = (
-                    active_cls["subjects"][0] if active_cls["subjects"] else ""
-                )
-              save_persistent_data()
-              st.success(msg_del)
-              st.rerun()
-            else:
-              st.warning(msg_del)
-      else:
-        st.info("No subjects configured yet for this class.")
-
-  with st.container(border=True):
-    st.subheader("Subject Circle Icons — Click to Inspect Subject Defaulters")
-    st.caption(
-        "Each circular badge shows the subject name inside. Click any subject"
-        " circle button below to inspect that subject's defaulters."
-    )
-
-    if not class_subjects:
-      st.info(
-          f"Add at least one subject above for **{active_cls['name']}** to see"
-          " subject circles."
-      )
-    else:
-      cols_per_row = min(4, max(1, len(class_subjects)))
-      for row_start in range(0, len(class_subjects), cols_per_row):
-        row_subjs = class_subjects[row_start : row_start + cols_per_row]
-        grid_cols = st.columns(cols_per_row, gap="medium")
-        for idx_in_row, s_name in enumerate(row_subjs):
-          s_df = compute_subject_summary(
-              class_students, s_name, threshold=class_threshold
-          )
-          s_defs = (
-              s_df[s_df["status"] == "Defaulter"]
-              if not s_df.empty
-              else pd.DataFrame()
-          )
-          s_calc = int(s_df["has_attendance"].sum()) if not s_df.empty else 0
-          is_selected = (
-              s_name.strip().lower() == current_subj.strip().lower()
-          )
-
-          pill_html = (
-              f'<span class="subject-defaulter-pill">{len(s_defs)} Defaulter(s)</span>'
-              if len(s_defs) > 0
-              else (
-                  '<span class="subject-safe-pill">0 Defaulters</span>'
-                  if s_calc > 0
-                  else '<span class="subject-meta-line">No Attendance Yet</span>'
-              )
-          )
-
-          with grid_cols[idx_in_row]:
-            st.markdown(
-                f"""
-                <div class="subject-circle-card {'active-subj' if is_selected else ''}">
-                    <div class="subject-badge-circle">{format_circle_badge_text(s_name)}</div>
-                    <div class="subject-meta-line">{s_calc}/{len(s_df)} Marked</div>
-                    {pill_html}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if st.button(
-                f"View {s_name} Defaulters",
-                type="primary" if is_selected else "secondary",
-                key=f"slot7_pick_subj_{active_cls['id']}_{row_start + idx_in_row}",
-                use_container_width=True,
-            ):
-              st.session_state.slot7_selected_subject = s_name
-              st.rerun()
-
-  active_subject = normalize_subject_name(
-      st.session_state.get("slot7_selected_subject", "")
-  )
-  if active_subject:
-    with st.container(border=True):
-      st.subheader(
-          f"Upload Subject Attendance — {active_subject} ({active_cls['name']})"
-      )
-      st.caption(
-          "Uses the **exact same attendance parser** as overall attendance:"
-          " upload `.csv` or `.xlsx` files containing `P`/`A` columns,"
-          " `present_days`/`total_days`, or `attendance` %."
-      )
-
-      subj_up_files = st.file_uploader(
-          f"Upload {active_subject} Attendance File(s) (.csv or .xlsx)",
-          type=["csv", "xlsx"],
-          accept_multiple_files=True,
-          key=f"slot7_subj_uploader_{active_cls['id']}_{active_subject}",
-      )
-
-      btn_calc_col, btn_clr_col = st.columns([2.2, 1.0])
-      with btn_calc_col:
-        calc_clicked = st.button(
-            f"Calculate {active_subject} Attendance"
-            f" ({len(subj_up_files or [])} File(s))",
-            type="primary",
-            key=f"slot7_calc_subj_btn_{active_cls['id']}_{active_subject}",
-            disabled=(not subj_up_files),
-            use_container_width=True,
-        )
-      with btn_clr_col:
-        if st.button(
-            f"Clear {active_subject} %",
-            key=f"slot7_clear_subj_btn_{active_cls['id']}_{active_subject}",
-            use_container_width=True,
-        ):
-          clear_subject_attendance(active_cls, active_subject)
-          st.rerun()
-
-      if calc_clicked:
-        f_ok, s_ok, s_errs = calculate_subject_attendance_from_files(
-            active_cls, active_subject, list(subj_up_files or [])
-        )
-        for e_msg in s_errs:
-          st.warning(e_msg)
-        if s_ok > 0:
-          save_persistent_data()
-          st.session_state.last_banner_msg = (
-              f"[{active_cls['name']} • {active_subject}] Calculated {f_ok}"
-              f" file(s) for {s_ok} student(s)."
-          )
-          st.rerun()
-        elif not s_errs:
-          st.warning("No valid attendance rows found in uploaded files.")
-
-    subj_summary_df = compute_subject_summary(
-        class_students, active_subject, threshold=class_threshold
-    )
-    subj_defaulters_df = (
-        subj_summary_df[subj_summary_df["status"] == "Defaulter"].copy()
-        if not subj_summary_df.empty
-        else pd.DataFrame()
-    )
-
-    with st.container(border=True):
-      st.subheader(
-          f"{active_subject} Defaulters (< {class_threshold}%) —"
-          f" {active_cls['name']}"
-      )
-      subj_marked_cnt = (
-          int(subj_summary_df["has_attendance"].sum())
-          if not subj_summary_df.empty
-          else 0
-      )
-
-      if subj_summary_df.empty or subj_marked_cnt == 0:
-        st.info(
-            f"No attendance uploaded for **{active_subject}** in"
-            f" **{active_cls['name']}** yet."
-        )
-      elif subj_defaulters_df.empty:
-        st.success(
-            f"No defaulters in **{active_subject}**! All tracked students"
-            f" meet or exceed {class_threshold}%."
-        )
-      else:
-        st.dataframe(
-            subj_defaulters_df[
-                [
-                    "roll_no",
-                    "name",
-                    "email",
-                    "parent_email",
-                    "present_units",
-                    "total_units",
-                    "attendance",
-                    "shortfall",
-                    "recovery_classes",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "roll_no": "Roll No",
-                "name": "Student Name",
-                "email": "Student Email",
-                "parent_email": "Parent Email",
-                "present_units": st.column_config.NumberColumn(
-                    "Present", format="%.1f"
-                ),
-                "total_units": st.column_config.NumberColumn(
-                    "Total", format="%.1f"
-                ),
-                "attendance": st.column_config.NumberColumn(
-                    f"{active_subject} %", format="%.1f%%"
-                ),
-                "shortfall": st.column_config.NumberColumn(
-                    "Shortfall %", format="%.1f%%"
-                ),
-                "recovery_classes": st.column_config.NumberColumn(
-                    "Est. Classes Needed", format="%d"
-                ),
-            },
-        )
-
-        inc_par_subj = st.checkbox(
-            "Also send separate Parent Email ('Dear Parent of {name}') for"
-            f" {active_subject} defaulters",
-            value=bool(st.session_state.slot7_include_parent_alert),
-            key=f"slot7_inc_parent_chk_{active_cls['id']}_{active_subject}",
-        )
-        if inc_par_subj != st.session_state.slot7_include_parent_alert:
-          st.session_state.slot7_include_parent_alert = inc_par_subj
-          save_persistent_data()
-
-        with st.expander(
-            f"Edit {active_subject} Defaulter Email Templates", expanded=False
-        ):
-          st.caption(
-              "Placeholders: `{name}`, `{subject_name}`, `{class_name}`,"
-              " `{roll_no}`, `{attendance}`, `{threshold}`, `{date}`."
-          )
-          et1, et2 = st.columns(2, gap="large")
-          with et1:
-            s7_stud_subj = st.text_input(
-                "Student Subject",
-                value=st.session_state.subject_student_subject_template,
-                key=f"slot7_stud_subj_{active_cls['id']}_{active_subject}",
-            )
-            s7_stud_body = st.text_area(
-                "Student Message",
-                value=st.session_state.subject_student_body_template,
-                height=135,
-                key=f"slot7_stud_body_{active_cls['id']}_{active_subject}",
-            )
-          with et2:
-            s7_par_subj = st.text_input(
-                "Parent Subject",
-                value=st.session_state.subject_parent_subject_template,
-                key=f"slot7_par_subj_{active_cls['id']}_{active_subject}",
-                disabled=not inc_par_subj,
-            )
-            s7_par_body = st.text_area(
-                "Parent Message",
-                value=st.session_state.subject_parent_body_template,
-                height=135,
-                key=f"slot7_par_body_{active_cls['id']}_{active_subject}",
-                disabled=not inc_par_subj,
-            )
-
-        d_col1, d_col2 = st.columns(2)
-        with d_col1:
-          st.download_button(
-              f"Download {active_subject} Defaulters (CSV)",
-              data=subj_defaulters_df[
-                  [
-                      "roll_no",
-                      "name",
-                      "email",
-                      "parent_email",
-                      "present_units",
-                      "total_units",
-                      "attendance",
-                      "shortfall",
-                      "recovery_classes",
-                      "status",
-                  ]
-              ]
-              .to_csv(index=False)
-              .encode("utf-8"),
-              file_name=(
-                  f"{active_cls['id']}_{active_subject.lower().replace(' ', '_')}_defaulters_{date.today()}.csv"
-              ),
-              mime="text/csv",
-              key=f"slot7_dl_defs_{active_cls['id']}_{active_subject}",
-              use_container_width=True,
-          )
-        with d_col2:
-          if st.button(
-              f"Send {active_subject} Alert to"
-              f" {len(subj_defaulters_df)} Defaulter(s)",
-              type="primary",
-              key=f"slot7_send_defs_btn_{active_cls['id']}_{active_subject}",
-              use_container_width=True,
-          ):
-            st.session_state.subject_student_subject_template = s7_stud_subj
-            st.session_state.subject_student_body_template = s7_stud_body
-            st.session_state.subject_parent_subject_template = s7_par_subj
-            st.session_state.subject_parent_body_template = s7_par_body
-            with st.spinner(
-                f"Sending {active_subject} low-attendance alerts..."
-            ):
-              ok, fail, send_errs = dispatch_subject_defaulter_emails(
-                  defaulters_df=subj_defaulters_df,
-                  subject_name=active_subject,
-                  class_obj=active_cls,
-                  include_parent=inc_par_subj,
-                  student_subj_tpl=s7_stud_subj,
-                  student_body_tpl=s7_stud_body,
-                  parent_subj_tpl=s7_par_subj,
-                  parent_body_tpl=s7_par_body,
-              )
-            st.success(f"Sent {ok} {active_subject} alert email(s), {fail} failed.")
-            for s_err in send_errs[:5]:
-              st.error(s_err)
-
-    with st.container(border=True):
-      st.subheader(
-          f"All Students Subject Breakdown — {active_subject}"
-          f" ({active_cls['name']})"
-      )
-      if not subj_summary_df.empty:
-        st.dataframe(
-            subj_summary_df[
-                [
-                    "roll_no",
-                    "name",
-                    "present_units",
-                    "total_units",
-                    "attendance",
-                    "shortfall",
-                    "status",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "roll_no": "Roll No",
-                "name": "Student Name",
-                "present_units": st.column_config.NumberColumn(
-                    "Present", format="%.1f"
-                ),
-                "total_units": st.column_config.NumberColumn(
-                    "Total", format="%.1f"
-                ),
-                "attendance": st.column_config.NumberColumn(
-                    f"{active_subject} %", format="%.1f%%"
-                ),
-                "shortfall": st.column_config.NumberColumn(
-                    "Shortfall %", format="%.1f%%"
-                ),
-                "status": "Status",
-            },
-        )
-      else:
-        st.info("No students in this class yet. Add students in **Slot 06**.")
-
-# ------------------------------------------
-# SLOT 05: TRACE EMAILS
-# ------------------------------------------
-elif st.session_state.current_view == "slot_4":
-  render_quick_class_switcher(active_cls, key_prefix="slot4")
-  history_list = [
-      h for h in st.session_state.dispatch_history if isinstance(h, dict)
-  ]
-
-  with st.container(border=True):
-    st.subheader("Trace Emails — Delivery Log & Audit")
-
-    if not history_list:
-      st.info(
-          "No emails traced yet. Dispatches from **Slot 01**, **Slot 02**, **Slot"
-          " 03**, and **Slot 07** appear here automatically."
-      )
-    else:
-      hist_df = pd.DataFrame(history_list)
-      if "mail_type" not in hist_df.columns:
-        hist_df["mail_type"] = "Attendance Alert"
-
-      total_sent = int(hist_df["sent"].fillna(0).sum())
-      total_failed = int(hist_df["failed"].fillna(0).sum())
-      alert_dispatches = int(
-          (hist_df["mail_type"] == "Attendance Alert").sum()
-      )
-      personal_dispatches = int(
-          (hist_df["mail_type"] == "Personal Notification").sum()
-      )
-      reminder_dispatches = int(
-          (hist_df["mail_type"] == "Scheduled Reminder").sum()
-      )
-
-      t1, t2, t3, t4, t5 = st.columns(5)
-      t1.metric("Emails Delivered", total_sent)
-      t2.metric("Failed / Skipped", total_failed)
-      t3.metric("Alert Batches", alert_dispatches)
-      t4.metric("Personal Batches", personal_dispatches)
-      t5.metric("Reminder Batches", reminder_dispatches)
-
-      st.divider()
-      f1, f2 = st.columns(2)
-      with f1:
-        class_options = ["All Classes"] + sorted(
-            hist_df["class_name"].dropna().astype(str).unique().tolist()
-        )
-        sel_class_filter = st.selectbox(
-            "Filter by Class", options=class_options, key="trace_class_filter"
-        )
-      with f2:
-        type_options = ["All Mail Types"] + sorted(
-            hist_df["mail_type"].dropna().astype(str).unique().tolist()
-        )
-        sel_type_filter = st.selectbox(
-            "Filter by Mail Type", options=type_options, key="trace_type_filter"
-        )
-
-      filtered_hist = hist_df.copy()
-      if sel_class_filter != "All Classes":
-        filtered_hist = filtered_hist[
-            filtered_hist["class_name"] == sel_class_filter
-        ]
-      if sel_type_filter != "All Mail Types":
-        filtered_hist = filtered_hist[
-            filtered_hist["mail_type"] == sel_type_filter
-        ]
-
-      display_cols = [
-          c
-          for c in [
-              "timestamp",
-              "mail_type",
-              "class_name",
-              "trigger",
-              "cutoff",
-              "sent",
-              "failed",
-              "recipients",
-          ]
-          if c in filtered_hist.columns
-      ]
-      st.dataframe(
-          filtered_hist[display_cols],
-          use_container_width=True,
-          hide_index=True,
-      )
-
-      ex_col1, ex_col2 = st.columns([1.5, 1.0])
-      with ex_col1:
-        st.download_button(
-            "Download Email Trace Log (CSV)",
-            data=filtered_hist[display_cols].to_csv(index=False).encode("utf-8"),
-            file_name=f"trace_emails_log_{date.today()}.csv",
-            mime="text/csv",
-            key="download_trace_emails_csv_btn",
-            use_container_width=True,
-        )
-      with ex_col2:
-        if st.button(
-            "Clear Trace History",
-            key="clear_trace_history_btn",
-            use_container_width=True,
-        ):
-          st.session_state.dispatch_history = []
-          save_persistent_data()
-          st.rerun()
-
-# ------------------------------------------
-# SLOT 06: ADDING STUDENT INFO
-# ------------------------------------------
-elif st.session_state.current_view == "slot_5":
-  render_quick_class_switcher(active_cls, key_prefix="slot5")
-  left_s, right_s = st.columns([1.15, 1.35], gap="large")
-  with left_s:
-    with st.container(border=True):
-      st.subheader(f"Add Student to {active_cls['name']}")
-      with st.form(
-          f"add_student_form_{active_cls['id']}", clear_on_submit=True
-      ):
-        f_roll = st.text_input("Roll Number", placeholder="103")
-        f_name = st.text_input("Student Name *", placeholder="Rohan Deshmukh")
-        f_email = st.text_input(
-            "Student Email ID *", placeholder="rohan.student@example.com"
-        )
-        f_parent_email = st.text_input(
-            "Parent Email ID *", placeholder="rohan.parent@example.com"
-        )
-        if st.form_submit_button("Add Student", type="primary"):
-          if (
-              not f_name.strip()
-              or not f_email.strip()
-              or not f_parent_email.strip()
-          ):
-            st.warning(
-                "Student Name, Student Email ID, and Parent Email ID are"
-                " required."
-            )
-          else:
-            new_roll = f_roll.strip() or str(len(class_students) + 101)
-            active_cls.setdefault("students", []).append({
-                "roll_no": new_roll,
-                "name": f_name.strip(),
-                "email": f_email.strip(),
-                "parent_email": f_parent_email.strip(),
-                "present_units": 0.0,
-                "total_units": 0.0,
-                "attendance_pct": 0.0,
-                "has_attendance": False,
-                "subjects": {},
-            })
-            save_persistent_data()
-            st.success(f"Added {f_name.strip()} to {active_cls['name']}.")
-            st.rerun()
-
-    with st.container(border=True):
-      st.subheader("Bulk Upload Student Info (.csv / .xlsx)")
-      st.caption(
-          f"Upload a spreadsheet for **{active_cls['name']}** with `name`,"
-          " `email`, `parent_email`, and optional `roll_no`."
-      )
-      info_file = st.file_uploader(
-          "Upload Student Info File (.csv or .xlsx)",
-          type=["csv", "xlsx"],
-          key=f"student_info_uploader_{active_cls['id']}",
-      )
-      info_mode = st.radio(
-          "Import Mode",
-          options=["Replace Class Roster", "Merge / Update by Roll No"],
-          horizontal=True,
-          key=f"info_import_mode_{active_cls['id']}",
-      )
-
-      if info_file is not None:
-        info_sheet = None
-        if (getattr(info_file, "name", "") or "").lower().endswith(".xlsx"):
-          xl_info = pd.ExcelFile(info_file)
-          info_sheet = (
-              st.selectbox(
-                  "Select Sheet (Student Info)",
-                  xl_info.sheet_names,
-                  key=f"info_sheet_sel_{active_cls['id']}",
-              )
-              if len(xl_info.sheet_names) > 1
-              else xl_info.sheet_names[0]
-          )
-
-        if st.button(
-            "Import Student Info",
-            type="primary",
-            key=f"import_student_info_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          try:
-            df_info = load_spreadsheet_dataframe(
-                info_file, sheet_name=info_sheet
-            )
-            if not {"name", "email"}.issubset(set(df_info.columns)):
-              st.error(
-                  "Student Info file must include 'name' and 'email' columns"
-                  " (plus 'parent_email')."
-              )
-            else:
-              existing_by_roll = {
-                  str(s.get("roll_no", "")).strip(): s
-                  for s in active_cls.get("students", [])
-              }
-              parsed_students = []
-              for idx, r in df_info.iterrows():
-                name_v = (
-                    "" if pd.isna(r.get("name")) else str(r["name"]).strip()
-                )
-                email_v = (
-                    "" if pd.isna(r.get("email")) else str(r["email"]).strip()
-                )
-                p_email_v = (
-                    ""
-                    if "parent_email" not in df_info.columns
-                    or pd.isna(r.get("parent_email"))
-                    else str(r["parent_email"]).strip()
-                )
-                roll_v = (
-                    str(idx + 101)
-                    if "roll_no" not in df_info.columns
-                    or pd.isna(r.get("roll_no"))
-                    else str(r["roll_no"]).strip()
-                )
-                if name_v or email_v or p_email_v:
-                  prev = existing_by_roll.get(roll_v, {})
-                  parsed_students.append({
-                      "roll_no": roll_v,
-                      "name": name_v,
-                      "email": email_v,
-                      "parent_email": p_email_v
-                      or str(prev.get("parent_email", "")).strip(),
-                      "present_units": float(
-                          prev.get("present_units", 0.0) or 0.0
-                      ),
-                      "total_units": float(prev.get("total_units", 0.0) or 0.0),
-                      "attendance_pct": float(
-                          prev.get("attendance_pct", 0.0) or 0.0
-                      ),
-                      "has_attendance": bool(
-                          prev.get("has_attendance", False)
-                      ),
-                      "subjects": sanitize_subject_records(
-                          prev.get("subjects")
-                      ),
-                  })
-
-              if info_mode == "Merge / Update by Roll No":
-                merged_map = dict(existing_by_roll)
-                for item in parsed_students:
-                  merged_map[item["roll_no"]] = item
-                active_cls["students"] = list(merged_map.values())
-              else:
-                active_cls["students"] = parsed_students
-
-              save_persistent_data()
-              st.success(
-                  f"Imported Student Info for {len(parsed_students)}"
-                  f" student(s) in {active_cls['name']}!"
-              )
-              st.rerun()
-          except Exception as e:
-            st.error(f"Student Info import failed: {e}")
-
-  with right_s:
-    with st.container(border=True):
-      st.subheader(f"Student Directory — {active_cls['name']}")
-      st.caption(
-          "Edit Roll No, Name, Student Email, or Parent Email. Overall % is"
-          " read-only and calculated automatically from Slot 01."
-      )
-      if not summary_df.empty:
-        edit_df = summary_df[
-            [
-                "roll_no",
-                "name",
-                "email",
-                "parent_email",
-                "attendance",
-                "status",
-            ]
-        ]
-        edited = st.data_editor(
-            edit_df,
-            use_container_width=True,
-            hide_index=True,
-            num_rows="dynamic",
-            column_config={
-                "roll_no": "Roll No",
-                "name": "Student Name",
-                "email": "Student Email",
-                "parent_email": "Parent Email",
-                "attendance": st.column_config.NumberColumn(
-                    "Overall %", disabled=True, format="%.1f%%"
-                ),
-                "status": st.column_config.TextColumn("Risk Tier", disabled=True),
-            },
-            key=f"dir_editor_{active_cls['id']}",
-        )
-        if st.button(
-            "Save Student Details",
-            type="primary",
-            key=f"save_dir_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          by_roll = {
-              str(s["roll_no"]).strip(): s
-              for s in active_cls.get("students", [])
-          }
-          new_list = []
-          for idx, r in edited.iterrows():
-            nv = "" if pd.isna(r.get("name")) else str(r["name"]).strip()
-            ev = "" if pd.isna(r.get("email")) else str(r["email"]).strip()
-            pv = (
-                ""
-                if pd.isna(r.get("parent_email"))
-                else str(r["parent_email"]).strip()
-            )
-            rv = (
-                str(idx + 101)
-                if pd.isna(r.get("roll_no"))
-                else str(r["roll_no"]).strip()
-            )
-            old = by_roll.get(rv, {})
-            if nv or ev or pv:
-              new_list.append({
-                  "roll_no": rv,
-                  "name": nv,
-                  "email": ev,
-                  "parent_email": pv,
-                  "present_units": float(
-                      old.get("present_units", 0.0) or 0.0
-                  ),
-                  "total_units": float(old.get("total_units", 0.0) or 0.0),
-                  "attendance_pct": float(
-                      old.get("attendance_pct", 0.0) or 0.0
-                  ),
-                  "has_attendance": bool(old.get("has_attendance", False)),
-                  "subjects": sanitize_subject_records(old.get("subjects")),
-              })
-          active_cls["students"] = new_list
-          save_persistent_data()
-          st.success(f"Student details saved for {active_cls['name']}!")
-          st.rerun()
-      else:
-        st.info(f"No students added to {active_cls['name']} yet.")
-
-# ------------------------------------------
-# SLOT 07: DEFAULTER LIST
-# ------------------------------------------
-elif st.session_state.current_view == "slot_3":
-  render_quick_class_switcher(active_cls, key_prefix="slot3")
-  with st.container(border=True):
-    st.subheader(f"Defaulter List — {active_cls['name']}")
-    st.caption(
-        f"Students strictly below {class_threshold}% overall attendance."
-        " Clicking Send Alert Emails dispatches separate Student (`Dear"
-        " {name}`) and Parent (`Dear Parent of {name}`) alerts."
-    )
-
-    calc_count = (
-        int(summary_df["has_attendance"].sum()) if not summary_df.empty else 0
-    )
-    if summary_df.empty or calc_count == 0:
-      st.info(
-          f"No marked attendance calculated for **{active_cls['name']}** yet."
-          " Drop marked attendance files in **Slot 01** first."
-      )
-    elif defaulters_df.empty:
-      st.success(
-          f"Zero defaulters in {active_cls['name']}! All students meet or"
-          f" exceed {class_threshold}%."
-      )
-    else:
-      st.dataframe(
-          defaulters_df[
-              [
-                  "roll_no",
-                  "name",
-                  "email",
-                  "parent_email",
-                  "attendance",
-                  "shortfall",
-                  "recovery_classes",
-              ]
-          ],
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "roll_no": "Roll No",
-              "name": "Student Name",
-              "email": "Student Email",
-              "parent_email": "Parent Email",
-              "attendance": st.column_config.NumberColumn(
-                  "Overall %", format="%.1f%%"
-              ),
-              "shortfall": st.column_config.NumberColumn(
-                  "Shortfall %", format="%.1f%%"
-              ),
-              "recovery_classes": st.column_config.NumberColumn(
-                  "Est. Classes Needed", format="%d"
-              ),
-          },
-      )
-
-      d_col1, d_col2 = st.columns(2)
-      with d_col1:
-        st.download_button(
-            "Download Defaulter List (CSV)",
-            data=defaulters_df[
-                [
-                    "roll_no",
-                    "name",
-                    "email",
-                    "parent_email",
-                    "attendance",
-                    "shortfall",
-                    "recovery_classes",
-                    "status",
-                ]
-            ]
-            .to_csv(index=False)
-            .encode("utf-8"),
-            file_name=(
-                f"defaulter_list_{active_cls['id']}_{date.today()}.csv"
-            ),
-            mime="text/csv",
-            key=f"download_defaulters_csv_btn_{active_cls['id']}",
-            use_container_width=True,
-        )
-      with d_col2:
-        if st.button(
-            "Send Student & Parent Alerts to"
-            f" {len(defaulters_df)} Defaulter(s)",
-            type="primary",
-            key=f"send_defaulters_slot3_btn_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          with st.spinner(
-              "Sending separate Student & Parent defaulter alerts..."
-          ):
-            ok, fail, send_errs = dispatch_defaulter_emails(
-                defaulters_df,
-                trigger_label="Defaulter List Direct Alert",
-                class_obj=active_cls,
-            )
-          st.success(f"Sent {ok} alert email(s), {fail} failed.")
-          for s_err in send_errs[:5]:
-            st.error(s_err)
+            "
