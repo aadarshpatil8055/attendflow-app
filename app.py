@@ -520,6 +520,31 @@ def ensure_db_table(db_url: str) -> None:
     conn.commit()
 
 
+def load_all_teacher_workspaces_from_db() -> dict[str, dict]:
+  db_url = get_database_url()
+  if not db_url or psycopg is None:
+    return {}
+  results: dict[str, dict] = {}
+  try:
+    ensure_db_table(db_url)
+    with psycopg.connect(db_url, connect_timeout=10) as conn:
+      with conn.cursor() as cur:
+        cur.execute("select teacher_email, state_json from teacher_workspaces")
+        for t_email, s_json in cur.fetchall():
+          clean_e = str(t_email or "").strip().lower()
+          if not clean_e:
+            continue
+          if isinstance(s_json, dict):
+            results[clean_e] = s_json
+          elif isinstance(s_json, str):
+            parsed = json.loads(s_json)
+            if isinstance(parsed, dict):
+              results[clean_e] = parsed
+  except Exception as e:
+    st.session_state.db_status_msg = f"DB read warning: {e}"
+  return results
+
+
 def load_teacher_record_from_db(teacher_email: str) -> dict:
   clean_email = str(teacher_email or "").strip().lower()
   db_url = get_database_url()
@@ -1018,6 +1043,171 @@ def load_teacher_workspace(email_key: str) -> dict:
       else {}
   )
   return workspaces.get(clean_email, {}) if isinstance(workspaces, dict) else {}
+
+
+def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]:
+  """Searches available workspaces/classes for students assigned to the given parent_email."""
+  target_email = str(parent_email_query or "").strip().lower()
+  if not target_email:
+    return []
+
+  all_workspaces: dict[str, dict] = {}
+  if get_database_url():
+    all_workspaces = load_all_teacher_workspaces_from_db()
+  else:
+    local_all = load_local_fallback()
+    raw_ws = local_all.get("workspaces")
+    if isinstance(raw_ws, dict):
+      all_workspaces = {
+          str(k).strip().lower(): v
+          for k, v in raw_ws.items()
+          if isinstance(v, dict)
+      }
+
+  # Include current session workspace if a teacher is logged in or active
+  cur_teacher = str(st.session_state.get("teacher_email", "")).strip().lower()
+  if cur_teacher or st.session_state.get("classes"):
+    session_payload = build_workspace_payload(cur_teacher or "default_session")
+    all_workspaces[cur_teacher or "default_session"] = session_payload
+
+  # Fallback to default classes if no workspaces exist yet
+  if not all_workspaces:
+    all_workspaces["default_demo"] = {"classes": make_default_classes()}
+
+  matches: list[dict] = []
+  seen_keys: set[tuple[str, str, str]] = set()
+
+  for ws_key, ws_data in all_workspaces.items():
+    if not isinstance(ws_data, dict):
+      continue
+    classes_map, _ = normalize_classes(ws_data.get("classes"))
+    for cid, c_obj in classes_map.items():
+      cname = str(c_obj.get("name", cid)).strip()
+      cutoff = int(c_obj.get("threshold", 75) or 75)
+      class_subjects = [
+          normalize_subject_name(s)
+          for s in (c_obj.get("subjects") or [])
+          if normalize_subject_name(s)
+      ]
+      for idx, st_obj in enumerate(c_obj.get("students") or []):
+        if not isinstance(st_obj, dict):
+          continue
+        p_mail = str(st_obj.get("parent_email") or "").strip().lower()
+        if p_mail != target_email:
+          continue
+
+        s_clean = sanitize_student_record(st_obj, str(idx + 101))
+        dedup_key = (ws_key, cid, s_clean["roll_no"].lower())
+        if dedup_key in seen_keys:
+          continue
+        seen_keys.add(dedup_key)
+
+        has_att = bool(s_clean["has_attendance"])
+        pct = float(s_clean["attendance_pct"])
+        pres_u = float(s_clean["present_units"])
+        tot_u = float(s_clean["total_units"])
+        shortfall = round(max(0.0, float(cutoff) - pct), 1) if has_att else 0.0
+        is_defaulter = has_att and (pct < cutoff)
+        recovery_cls = (
+            estimate_recovery_classes(pres_u, tot_u, cutoff)
+            if is_defaulter
+            else 0
+        )
+
+        if not has_att:
+          status = "Pending Upload"
+        elif is_defaulter:
+          status = "Defaulter"
+        elif pct < cutoff + 5.0:
+          status = "Borderline"
+        else:
+          status = "Safe"
+
+        subj_records = (
+            s_clean.get("subjects")
+            if isinstance(s_clean.get("subjects"), dict)
+            else {}
+        )
+        ordered_subj_names = list(class_subjects)
+        for sk in subj_records.keys():
+          norm_sk = normalize_subject_name(sk)
+          if norm_sk and norm_sk.lower() not in {
+              x.lower() for x in ordered_subj_names
+          }:
+            ordered_subj_names.append(norm_sk)
+
+        subj_rows: list[dict] = []
+        for s_nm in ordered_subj_names:
+          matched_s = None
+          for rk, rv in subj_records.items():
+            if normalize_subject_name(rk).lower() == s_nm.lower() and isinstance(
+                rv, dict
+            ):
+              matched_s = rv
+              break
+          s_has = bool(matched_s.get("has_attendance", False)) if matched_s else False
+          s_pres = (
+              float(matched_s.get("present_units", 0.0) or 0.0)
+              if matched_s
+              else 0.0
+          )
+          s_tot = (
+              float(matched_s.get("total_units", 0.0) or 0.0)
+              if matched_s
+              else 0.0
+          )
+          s_pct = (
+              round(float(matched_s.get("attendance_pct", 0.0) or 0.0), 1)
+              if s_has
+              else 0.0
+          )
+          s_short = (
+              round(max(0.0, float(cutoff) - s_pct), 1) if s_has else 0.0
+          )
+          s_def = s_has and (s_pct < cutoff)
+          s_rec = (
+              estimate_recovery_classes(s_pres, s_tot, cutoff) if s_def else 0
+          )
+          if not s_has:
+            s_status = "Pending Upload"
+          elif s_def:
+            s_status = "Defaulter"
+          elif s_pct < cutoff + 5.0:
+            s_status = "Borderline"
+          else:
+            s_status = "Safe"
+
+          subj_rows.append({
+              "Subject": s_nm,
+              "Present": round(s_pres, 1),
+              "Total": round(s_tot, 1),
+              "Attendance %": s_pct,
+              "Shortfall %": s_short,
+              "Est. Classes Needed": s_rec,
+              "Status": s_status,
+              "Has Data": s_has,
+          })
+
+        matches.append({
+            "teacher_workspace": ws_key,
+            "class_id": cid,
+            "class_name": cname,
+            "threshold": cutoff,
+            "roll_no": s_clean["roll_no"],
+            "name": s_clean["name"],
+            "email": s_clean["email"],
+            "parent_email": s_clean["parent_email"],
+            "present_units": round(pres_u, 1),
+            "total_units": round(tot_u, 1),
+            "attendance_pct": pct,
+            "shortfall": shortfall,
+            "recovery_classes": recovery_cls,
+            "has_attendance": has_att,
+            "status": status,
+            "subjects": subj_rows,
+        })
+
+  return matches
 
 
 def clear_active_class_percentages() -> None:
@@ -1832,6 +2022,10 @@ def init_state() -> None:
     st.session_state.logged_in = False
   if "auth_tab" not in st.session_state:
     st.session_state.auth_tab = "Sign In"
+  if "parent_lookup_email" not in st.session_state:
+    st.session_state.parent_lookup_email = ""
+  if "parent_portal_active" not in st.session_state:
+    st.session_state.parent_portal_active = False
   if "current_view" not in st.session_state:
     st.session_state.current_view = "hub"
   if "teacher_accounts" not in st.session_state:
@@ -1921,6 +2115,7 @@ def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
 
 def logout_teacher_session() -> None:
   st.session_state.logged_in = False
+  st.session_state.parent_portal_active = False
   st.session_state.auth_tab = "Sign In"
   st.session_state.loaded_email_key = ""
 
@@ -2642,6 +2837,167 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
       )
 
 
+def render_parent_progress_portal(parent_email: str) -> None:
+  clean_parent = str(parent_email or "").strip().lower()
+  matches = find_student_progress_by_parent_email(clean_parent)
+
+  st.markdown(
+      f"""
+      <div class="studio-banner">
+          <div class="studio-banner-row">
+              <div>
+                  <div class="studio-brand">AttendFlow • Parent Progress Portal</div>
+                  <h1 class="studio-title">Student Attendance &amp; Subject Progress</h1>
+                  <p class="studio-sub">Parent Account: <strong>{clean_parent}</strong> • Timezone: <strong>IST (Asia/Kolkata)</strong> • Checked at <strong>{ist_now().strftime('%I:%M:%S %p')}</strong></p>
+              </div>
+              <span class="studio-badge">Read-Only Parent View</span>
+          </div>
+      </div>
+      """,
+      unsafe_allow_html=True,
+  )
+
+  top_a, top_b, top_c = st.columns([2.2, 0.9, 1.0], vertical_alignment="center")
+  with top_a:
+    st.caption(
+        "Showing overall attendance and subject-wise attendance assigned to"
+        f" **{clean_parent}**."
+    )
+  with top_b:
+    if st.button(
+        "Refresh Data", key="parent_refresh_btn", use_container_width=True
+    ):
+      st.rerun()
+  with top_c:
+    if st.button(
+        "Back to Login",
+        key="parent_back_login_btn",
+        type="primary",
+        use_container_width=True,
+    ):
+      st.session_state.parent_portal_active = False
+      st.rerun()
+
+  if not matches:
+    st.warning(
+        f"No student record was found linked to Parent Email"
+        f" **{clean_parent}**. Please confirm with your class teacher that"
+        " this email is entered as `parent_email` in the student roster."
+    )
+    return
+
+  if len(matches) > 1:
+    record_labels = [
+        f"{m['name']} — {m['class_name']} (Roll {m['roll_no']})"
+        for m in matches
+    ]
+    chosen_idx = st.selectbox(
+        "Select Linked Student / Class Record",
+        options=list(range(len(matches))),
+        format_func=lambda i: record_labels[i],
+        key="parent_record_selector",
+    )
+    rec = matches[chosen_idx]
+  else:
+    rec = matches[0]
+
+  with st.container(border=True):
+    st.markdown(f"### {rec['name']} (Roll No: {rec['roll_no']})")
+    st.caption(
+        f"Class: **{rec['class_name']}** • Required Attendance Cutoff:"
+        f" **{rec['threshold']}%** • Student Email:"
+        f" **{rec['email'] or 'Not assigned'}**"
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+    if rec["has_attendance"]:
+      m1.metric("Overall Present %", f"{rec['attendance_pct']:.1f}%")
+      m2.metric("Classes Attended", f"{rec['present_units']} / {rec['total_units']}")
+      m3.metric("Attendance Status", rec["status"])
+      if rec["status"] == "Defaulter":
+        m4.metric(
+            "Recovery Needed",
+            f"{rec['recovery_classes']} classes",
+            delta=f"-{rec['shortfall']:.1f}% below cutoff",
+            delta_color="inverse",
+        )
+      else:
+        m4.metric("Shortfall %", f"{rec['shortfall']:.1f}%")
+    else:
+      m1.metric("Overall Present %", "Pending")
+      m2.metric("Classes Attended", "0.0 / 0.0")
+      m3.metric("Attendance Status", "Pending Upload")
+      m4.metric("Shortfall %", "0.0%")
+
+    if rec["has_attendance"] and rec["status"] == "Defaulter":
+      st.error(
+          f"**{rec['name']}** is currently **{rec['shortfall']:.1f}%** below"
+          f" the **{rec['threshold']}%** class attendance requirement."
+          f" Estimated consecutive present classes needed to reach"
+          f" {rec['threshold']}%: **{rec['recovery_classes']}**."
+      )
+    elif rec["has_attendance"]:
+      st.success(
+          f"**{rec['name']}** meets the **{rec['threshold']}%** attendance"
+          f" requirement ({rec['status']})."
+      )
+    else:
+      st.info(
+          "Overall attendance has not been uploaded for this student yet."
+      )
+
+  with st.container(border=True):
+    st.subheader(f"Subject-Wise Progress — {rec['name']}")
+    subj_rows = rec.get("subjects") or []
+    if not subj_rows:
+      st.info("No subjects configured or uploaded for this class yet.")
+    else:
+      marked_subjs = [r for r in subj_rows if r.get("Has Data")]
+      if marked_subjs:
+        sc_cols = st.columns(min(4, len(marked_subjs)))
+        for i, s_item in enumerate(marked_subjs[:4]):
+          sc_cols[i].metric(
+              f"{s_item['Subject']} %",
+              f"{s_item['Attendance %']:.1f}%",
+              delta=s_item["Status"],
+              delta_color=(
+                  "inverse" if s_item["Status"] == "Defaulter" else "normal"
+              ),
+          )
+
+      subj_df = pd.DataFrame(subj_rows)[
+          [
+              "Subject",
+              "Present",
+              "Total",
+              "Attendance %",
+              "Shortfall %",
+              "Est. Classes Needed",
+              "Status",
+          ]
+      ]
+      st.dataframe(
+          subj_df,
+          use_container_width=True,
+          hide_index=True,
+          column_config={
+              "Subject": "Subject",
+              "Present": st.column_config.NumberColumn("Present", format="%.1f"),
+              "Total": st.column_config.NumberColumn("Total", format="%.1f"),
+              "Attendance %": st.column_config.NumberColumn(
+                  "Attendance %", format="%.1f%%"
+              ),
+              "Shortfall %": st.column_config.NumberColumn(
+                  "Shortfall %", format="%.1f%%"
+              ),
+              "Est. Classes Needed": st.column_config.NumberColumn(
+                  "Est. Classes Needed", format="%d"
+              ),
+              "Status": "Status",
+          },
+      )
+
+
 # ==========================================
 # PAGE CONFIG & EXECUTIVE EDITORIAL STYLING
 # ==========================================
@@ -2962,9 +3318,13 @@ st.markdown(
 init_state()
 
 # ==========================================
-# PAGE 1: TEACHER LOGIN & FIRST-TIME SETUP
+# PAGE 1: TEACHER LOGIN, FIRST-TIME SETUP & PARENT LOGIN
 # ==========================================
 if not st.session_state.logged_in:
+  if st.session_state.parent_portal_active:
+    render_parent_progress_portal(st.session_state.parent_lookup_email)
+    st.stop()
+
   db_connected = bool(get_database_url())
   storage_badge = (
       "Cloud Synced • Independent Teacher Workspaces"
@@ -2981,15 +3341,18 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">AttendFlow • Executive Teacher Studio</div>
-            <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Scheduled Reminders</h1>
+            <div class="login-pill">AttendFlow • Executive Teacher &amp; Parent Studio</div>
+            <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Parent Progress View</h1>
             <p class="login-hero-sub">
-                Built for clarity across classes and subjects: drop marked
-                attendance files, auto-calculate overall and subject percentages,
-                inspect subject-specific defaulters by clicking subject circles,
-                and trace every dispatch.
+                Built for clarity across classes and subjects: teachers manage
+                marked attendance and alerts, while parents can sign in with
+                their assigned email to view overall and subject-wise attendance.
             </p>
             <div class="login-feature-list">
+                <div class="login-feature-item">
+                    <strong>Parent Progress Login by Assigned Email</strong>
+                    Enter the parent email assigned to a student to view overall attendance %, subject-wise attendance %, shortfall, and recovery classes.
+                </div>
                 <div class="login-feature-item">
                     <strong>One-Time 16-Char App Password Setup</strong>
                     Save your Gmail App Password once; sign in next time using only Gmail and Portal Password.
@@ -2998,13 +3361,9 @@ if not st.session_state.logged_in:
                     <strong>7 Structured Teacher Slots</strong>
                     01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Subject Performance • 05 Trace Emails • 06 Student Info • 07 Defaulter List.
                 </div>
-                <div class="login-feature-item">
-                    <strong>Subject Circle Defaulter Inspector &amp; Mailer</strong>
-                    Add or remove subjects per class, upload subject attendance files, click any subject circle icon to view defaulters, and email alerts directly.
-                </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #99f6e4;">
-                Status: {storage_badge}
+                Status: {storage_badge} • Timezone: IST (Asia/Kolkata)
             </div>
         </div>
         """,
@@ -3015,18 +3374,23 @@ if not st.session_state.logged_in:
     with st.container(border=True):
       st.markdown("### Welcome to AttendFlow")
       st.caption(
-          "Returning teachers sign in with **Gmail + Portal Password**. New"
-          " teachers save their **16-character Gmail App Password** on first"
-          " setup."
+          "Teachers can **Sign In**, complete **First-Time Setup**, or **Reset"
+          " Password**. Parents can open **Parent Login** with their assigned"
+          " parent email."
       )
 
+      auth_modes = [
+          "Sign In",
+          "First-Time Setup",
+          "Reset Password",
+          "Parent Login",
+      ]
       mode_choice = st.radio(
           "Account Action",
-          options=["Sign In", "First-Time Setup", "Reset Password"],
-          index=["Sign In", "First-Time Setup", "Reset Password"].index(
+          options=auth_modes,
+          index=auth_modes.index(
               st.session_state.auth_tab
-              if st.session_state.auth_tab
-              in ["Sign In", "First-Time Setup", "Reset Password"]
+              if st.session_state.auth_tab in auth_modes
               else "Sign In"
           ),
           horizontal=True,
@@ -3091,6 +3455,7 @@ if not st.session_state.logged_in:
                   saved_enc_pw
               )
               st.session_state.logged_in = True
+              st.session_state.parent_portal_active = False
               st.session_state.current_view = "hub"
               save_persistent_data(clean_si_email)
               st.rerun()
@@ -3172,10 +3537,11 @@ if not st.session_state.logged_in:
                 )
               else:
                 st.session_state.logged_in = True
+                st.session_state.parent_portal_active = False
                 st.session_state.current_view = "hub"
                 st.rerun()
 
-      else:
+      elif mode_choice == "Reset Password":
         rp_email = st.text_input(
             "Account Gmail Address",
             value=st.session_state.teacher_email,
@@ -3253,8 +3619,36 @@ if not st.session_state.logged_in:
               )
             else:
               st.session_state.logged_in = True
+              st.session_state.parent_portal_active = False
               st.session_state.current_view = "hub"
               st.rerun()
+
+      else:
+        st.markdown("#### Parent Progress Lookup")
+        st.caption(
+            "Enter the **Parent Email** assigned to your student to view"
+            " overall attendance % and subject-wise attendance %."
+        )
+        pl_email = st.text_input(
+            "Assigned Parent Email Address",
+            value=st.session_state.parent_lookup_email,
+            placeholder="parent@example.com",
+            key="pl_email_input",
+        )
+        clean_pl_email = pl_email.strip().lower()
+
+        if st.button(
+            "View Student Progress",
+            type="primary",
+            key="pl_submit_btn",
+            use_container_width=True,
+        ):
+          if not is_valid_email(clean_pl_email):
+            st.warning("Please enter a valid parent email address.")
+          else:
+            st.session_state.parent_lookup_email = clean_pl_email
+            st.session_state.parent_portal_active = True
+            st.rerun()
 
   st.stop()
 
