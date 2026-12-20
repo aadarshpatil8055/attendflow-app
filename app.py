@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from email.message import EmailMessage
 import base64
 import hashlib
@@ -35,6 +35,28 @@ def ist_now() -> datetime:
 
 def ist_today() -> date:
   return ist_now().date()
+
+
+def parse_reminder_datetime_ist(rem_date_str: str, rem_time_str: str) -> datetime | None:
+  d_clean = str(rem_date_str or "").strip()
+  t_clean = str(rem_time_str or "09:00").strip()
+  if not d_clean:
+    return None
+  for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    try:
+      if fmt == "%Y-%m-%d":
+        parsed_d = datetime.strptime(d_clean, fmt).date()
+        t_parts = t_clean.split(":")
+        hh = int(t_parts[0]) if len(t_parts) >= 1 else 0
+        mm = int(t_parts[1]) if len(t_parts) >= 2 else 0
+        return datetime(
+            parsed_d.year, parsed_d.month, parsed_d.day, hh, mm, tzinfo=IST_TZ
+        )
+      parsed_dt = datetime.strptime(f"{d_clean} {t_clean}", fmt)
+      return parsed_dt.replace(tzinfo=IST_TZ)
+    except Exception:
+      continue
+  return None
 
 
 DEFAULT_STUDENT_ALERT_SUBJECT = "Low Attendance Warning ({class_name}): {name}"
@@ -285,26 +307,28 @@ SLOTS_CONFIG = [
         "id": "slot_6",
         "step": "03",
         "circle_label": "Reminders",
-        "tag": "DATE REMINDERS",
+        "tag": "DATE & TIME REMINDERS",
         "title": "Scheduled Reminders",
         "summary": (
-            "Schedule a reminder for a specific date for chosen class(es) or"
-            " total classes; when the date arrives, a notification email goes"
-            " to the teacher and reminder emails go to students."
+            "Schedule a reminder for a specific IST date and time for chosen"
+            " class(es) or total classes; when that date & time arrives, a"
+            " notification email goes to the teacher and reminder emails go to"
+            " students."
         ),
         "points": [
             (
                 "Choose Specific Class(es) or Total Classes (All Classes) and"
-                " set any target reminder date."
+                " set both target reminder date and exact IST time (HH:MM)."
             ),
             (
-                "When the scheduled date arrives, automatically sends a"
-                " Teacher Notification email and Student Reminder emails ('Dear"
+                "When the scheduled IST date & time arrives, sends a Teacher"
+                " Notification email and Student Reminder emails ('Dear"
                 " {name}')."
             ),
             (
-                "Supports {name}, {class_name}, {roll_no}, {title}, and"
-                " {reminder_date} placeholders, plus manual Send Now."
+                "Supports {name}, {class_name}, {roll_no}, {title},"
+                " {reminder_date}, and {reminder_time} placeholders, plus"
+                " manual Send Now."
             ),
         ],
     },
@@ -743,8 +767,8 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   roll = str(student.get("roll_no", fallback_roll)).strip() or fallback_roll
   name = str(student.get("name", "Student")).strip()
   email = str(student.get("email", "")).strip()
-  raw_parent = str(student.get("parent_email", "")).strip()
-  parent_email = raw_parent if raw_parent else email
+  # Keep parent_email strictly separate from student email so Student Login and Parent Login do not overlap.
+  parent_email = str(student.get("parent_email", "")).strip()
   raw_phone = str(student.get("phone", "") or "").strip()
   phone = normalize_phone_e164(raw_phone) if raw_phone else ""
 
@@ -1165,8 +1189,9 @@ def load_teacher_workspace(email_key: str) -> dict:
   return workspaces.get(clean_email, {}) if isinstance(workspaces, dict) else {}
 
 
-def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]:
-  target_email = str(parent_email_query or "").strip().lower()
+def find_student_progress_by_role_email(email_query: str, role: str) -> list[dict]:
+  target_email = str(email_query or "").strip().lower()
+  clean_role = str(role or "parent").strip().lower()
   if not target_email:
     return []
 
@@ -1209,9 +1234,18 @@ def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]
       for idx, st_obj in enumerate(c_obj.get("students") or []):
         if not isinstance(st_obj, dict):
           continue
+        s_mail = str(st_obj.get("email") or "").strip().lower()
         p_mail = str(st_obj.get("parent_email") or "").strip().lower()
-        if p_mail != target_email:
-          continue
+
+        if clean_role == "student":
+          if s_mail != target_email:
+            continue
+        else:
+          # Parent Login strictly matches assigned parent_email and will not show records if only student email matches.
+          if not p_mail or p_mail != target_email:
+            continue
+          if s_mail and p_mail == s_mail:
+            continue
 
         s_clean = sanitize_student_record(st_obj, str(idx + 101))
         dedup_key = (ws_key, cid, s_clean["roll_no"].lower())
@@ -1404,7 +1438,7 @@ def render_message_text(
 
 
 def execute_reminder_dispatch(
-    rem_item: dict, trigger_reason: str = "Scheduled Date Reached"
+    rem_item: dict, trigger_reason: str = "Scheduled Date & Time Reached"
 ) -> tuple[int, int, bool, list[str]]:
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
   app_password = normalize_app_password(
@@ -1432,29 +1466,35 @@ def execute_reminder_dispatch(
 
   title_txt = str(rem_item.get("title", "Class Reminder")).strip()
   rem_date_str = str(rem_item.get("reminder_date", str(ist_today()))).strip()
+  rem_time_str = str(rem_item.get("reminder_time", "09:00")).strip()
   stud_subj_tpl = str(
-      rem_item.get("student_subject", "Reminder: {title} ({reminder_date})")
+      rem_item.get(
+          "student_subject",
+          "Reminder: {title} ({reminder_date} {reminder_time} IST)",
+      )
   )
   stud_body_tpl = str(
       rem_item.get(
           "student_body",
           "Dear {name},\n\nThis is a reminder for {class_name} regarding"
-          " {title} scheduled on {reminder_date}.\n\nRegards,\nClass Teacher",
+          " {title} scheduled on {reminder_date} at {reminder_time}"
+          " IST.\n\nRegards,\nClass Teacher",
       )
   )
   teacher_subj_tpl = str(
       rem_item.get(
           "teacher_subject",
-          "Teacher Reminder Alert: {title} ({reminder_date})",
+          "Teacher Reminder Alert: {title} ({reminder_date} {reminder_time}"
+          " IST)",
       )
   )
   teacher_body_tpl = str(
       rem_item.get(
           "teacher_body",
           "Hello Teacher,\n\nYour scheduled reminder '{title}' for"
-          " {classes_summary} is due today ({reminder_date}).\nReminder emails"
-          " have been dispatched to {student_count} student(s).\n\nRegards,\nAttendFlow"
-          " Studio",
+          " {classes_summary} is due now ({reminder_date} {reminder_time}"
+          " IST).\nReminder emails have been dispatched to {student_count}"
+          " student(s).\n\nRegards,\nAttendFlow Studio",
       )
   )
 
@@ -1495,6 +1535,7 @@ def execute_reminder_dispatch(
       t_mapping = {
           "title": title_txt,
           "reminder_date": rem_date_str,
+          "reminder_time": rem_time_str,
           "date": today_ist_str,
           "classes_summary": classes_summary,
           "student_count": str(total_valid_students),
@@ -1544,6 +1585,7 @@ def execute_reminder_dispatch(
               "roll_no": s_roll,
               "title": title_txt,
               "reminder_date": rem_date_str,
+              "reminder_time": rem_time_str,
               "date": today_ist_str,
           }
           try:
@@ -1624,7 +1666,7 @@ def process_due_scheduled_reminders() -> list[str]:
   if not isinstance(reminders, list) or not reminders:
     return []
 
-  today_iso = str(ist_today())
+  now_ist = ist_now()
   notifications: list[str] = []
   any_changed = False
 
@@ -1634,9 +1676,11 @@ def process_due_scheduled_reminders() -> list[str]:
     if str(rem.get("status", "Scheduled")) != "Scheduled":
       continue
     rem_date = str(rem.get("reminder_date", "")).strip()
-    if rem_date and rem_date <= today_iso:
+    rem_time = str(rem.get("reminder_time", "09:00")).strip()
+    target_dt = parse_reminder_datetime_ist(rem_date, rem_time)
+    if target_dt is not None and target_dt <= now_ist:
       ok, fail, t_ok, errs = execute_reminder_dispatch(
-          rem, trigger_reason=f"Auto Due Date ({rem_date})"
+          rem, trigger_reason=f"Due Time ({rem_date} {rem_time} IST)"
       )
       rem["status"] = "Sent"
       rem["sent_at"] = ist_now().strftime("%Y-%m-%d %H:%M IST")
@@ -1651,8 +1695,8 @@ def process_due_scheduled_reminders() -> list[str]:
           else "Teacher email failed"
       )
       notifications.append(
-          f"Due Reminder '{rem.get('title', 'Reminder')}' ({rem_date})"
-          f" triggered automatically: {t_msg} • Sent {ok} student reminder"
+          f"Due Reminder '{rem.get('title', 'Reminder')}' ({rem_date}"
+          f" {rem_time} IST) triggered: {t_msg} • Sent {ok} student reminder"
           f" email(s) ({fail} failed)."
       )
       for e in errs[:3]:
@@ -1803,9 +1847,7 @@ def _resolve_or_create_student(
   )
   if target is None:
     new_r = str(row_data.get("roll_no") or (len(cur_students) + 101)).strip()
-    p_mail = str(
-        row_data.get("parent_email") or row_data.get("email") or ""
-    ).strip()
+    p_mail = str(row_data.get("parent_email") or "").strip()
     target = {
         "roll_no": new_r,
         "name": str(row_data.get("name") or f"Student {new_r}").strip(),
@@ -2145,10 +2187,12 @@ def init_state() -> None:
     st.session_state.logged_in = False
   if "auth_tab" not in st.session_state:
     st.session_state.auth_tab = "Sign In"
-  if "parent_lookup_email" not in st.session_state:
-    st.session_state.parent_lookup_email = ""
-  if "parent_portal_active" not in st.session_state:
-    st.session_state.parent_portal_active = False
+  if "portal_lookup_email" not in st.session_state:
+    st.session_state.portal_lookup_email = ""
+  if "portal_role" not in st.session_state:
+    st.session_state.portal_role = "parent"
+  if "portal_active" not in st.session_state:
+    st.session_state.portal_active = False
   if "current_view" not in st.session_state:
     st.session_state.current_view = "hub"
   if "teacher_accounts" not in st.session_state:
@@ -2253,7 +2297,7 @@ def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
 
 def logout_teacher_session() -> None:
   st.session_state.logged_in = False
-  st.session_state.parent_portal_active = False
+  st.session_state.portal_active = False
   st.session_state.auth_tab = "Sign In"
   st.session_state.loaded_email_key = ""
 
@@ -2330,10 +2374,18 @@ def _send_extra_channels_for_student(
   )
   if use_sms:
     ok_s, info_s = send_twilio_sms(s_phone, msg_txt)
-    notes.append(f"{s_name} [SMS]: {info_s}" if not ok_s else f"{s_name} [SMS {s_phone}]")
+    notes.append(
+        f"{s_name} [SMS]: {info_s}"
+        if not ok_s
+        else f"{s_name} [SMS {s_phone}]"
+    )
   if use_wa:
     ok_w, info_w = send_twilio_whatsapp(s_phone, msg_txt)
-    notes.append(f"{s_name} [WhatsApp]: {info_w}" if not ok_w else f"{s_name} [WhatsApp {s_phone}]")
+    notes.append(
+        f"{s_name} [WhatsApp]: {info_w}"
+        if not ok_w
+        else f"{s_name} [WhatsApp {s_phone}]"
+    )
   return notes
 
 
@@ -2453,7 +2505,12 @@ def dispatch_defaulter_emails(
         for extra_note in _send_extra_channels_for_student(
             s_name, s_phone, s_att, threshold, class_name, s_roll
         ):
-          if "failed" in extra_note.lower() or "invalid" in extra_note.lower() or "missing" in extra_note.lower() or "not installed" in extra_note.lower():
+          if (
+              "failed" in extra_note.lower()
+              or "invalid" in extra_note.lower()
+              or "missing" in extra_note.lower()
+              or "not installed" in extra_note.lower()
+          ):
             sent_fail += 1
             errors.append(extra_note)
           else:
@@ -2767,7 +2824,12 @@ def send_personal_notification_emails(
             s_roll,
             custom_body=rendered_extra_body,
         ):
-          if "failed" in extra_note.lower() or "invalid" in extra_note.lower() or "missing" in extra_note.lower() or "not installed" in extra_note.lower():
+          if (
+              "failed" in extra_note.lower()
+              or "invalid" in extra_note.lower()
+              or "missing" in extra_note.lower()
+              or "not installed" in extra_note.lower()
+          ):
             sent_fail += 1
             stat_bucket["fail"] += 1
             errors.append(f"[{class_name}] {extra_note}")
@@ -2883,7 +2945,9 @@ def render_twilio_manager(key_prefix: str) -> None:
   tw_active = has_twilio_configured()
   sid_val = str(st.session_state.get("twilio_account_sid", "") or "").strip()
   status_txt = (
-      f"Configured ({sid_val[:6]}...)" if sid_val else "Optional • Off (Email Only)"
+      f"Configured ({sid_val[:6]}...)"
+      if sid_val
+      else "Optional • Off (Email Only)"
   )
   with st.expander(
       f"Optional Extra Messaging (Twilio SMS / WhatsApp — {status_txt})",
@@ -3098,20 +3162,22 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
       )
 
 
-def render_parent_progress_portal(parent_email: str) -> None:
-  clean_parent = str(parent_email or "").strip().lower()
-  matches = find_student_progress_by_parent_email(clean_parent)
+def render_role_progress_portal(lookup_email: str, role: str) -> None:
+  clean_email = str(lookup_email or "").strip().lower()
+  clean_role = "student" if str(role or "").strip().lower() == "student" else "parent"
+  role_label = "Student" if clean_role == "student" else "Parent"
+  matches = find_student_progress_by_role_email(clean_email, clean_role)
 
   st.markdown(
       f"""
       <div class="studio-banner">
           <div class="studio-banner-row">
               <div>
-                  <div class="studio-brand">AttendFlow • Parent Progress Portal</div>
+                  <div class="studio-brand">AttendFlow • {role_label} Progress Portal</div>
                   <h1 class="studio-title">Student Attendance &amp; Subject Progress</h1>
-                  <p class="studio-sub">Parent Account: <strong>{clean_parent}</strong> • Timezone: <strong>IST (Asia/Kolkata)</strong> • Checked at <strong>{ist_now().strftime('%I:%M:%S %p')}</strong></p>
+                  <p class="studio-sub">{role_label} Account: <strong>{clean_email}</strong> • Timezone: <strong>IST (Asia/Kolkata)</strong> • Checked at <strong>{ist_now().strftime('%I:%M:%S %p')}</strong></p>
               </div>
-              <span class="studio-badge">Read-Only Parent View</span>
+              <span class="studio-badge">Read-Only {role_label} View</span>
           </div>
       </div>
       """,
@@ -3121,30 +3187,37 @@ def render_parent_progress_portal(parent_email: str) -> None:
   top_a, top_b, top_c = st.columns([2.2, 0.9, 1.0], vertical_alignment="center")
   with top_a:
     st.caption(
-        "Showing overall attendance and subject-wise attendance assigned to"
-        f" **{clean_parent}**."
+        f"Showing overall and subject-wise attendance for {role_label} Email"
+        f" **{clean_email}**."
     )
   with top_b:
     if st.button(
-        "Refresh Data", key="parent_refresh_btn", use_container_width=True
+        "Refresh Data", key="portal_refresh_btn", use_container_width=True
     ):
       st.rerun()
   with top_c:
     if st.button(
         "Back to Login",
-        key="parent_back_login_btn",
+        key="portal_back_login_btn",
         type="primary",
         use_container_width=True,
     ):
-      st.session_state.parent_portal_active = False
+      st.session_state.portal_active = False
       st.rerun()
 
   if not matches:
-    st.warning(
-        f"No student record was found linked to Parent Email"
-        f" **{clean_parent}**. Please confirm with your class teacher that"
-        " this email is entered as `parent_email` in the student roster."
-    )
+    if clean_role == "parent":
+      st.warning(
+          f"No student record was found linked to Parent Email"
+          f" **{clean_email}**. Make sure this email is entered in the"
+          " **Parent Email** column (not only the Student Email column)."
+      )
+    else:
+      st.warning(
+          f"No student record was found linked to Student Email"
+          f" **{clean_email}**. Please confirm with your class teacher that"
+          " this email is entered as `email` in the student roster."
+      )
     return
 
   if len(matches) > 1:
@@ -3156,7 +3229,7 @@ def render_parent_progress_portal(parent_email: str) -> None:
         "Select Linked Student / Class Record",
         options=list(range(len(matches))),
         format_func=lambda i: record_labels[i],
-        key="parent_record_selector",
+        key="portal_record_selector",
     )
     rec = matches[chosen_idx]
   else:
@@ -3167,7 +3240,8 @@ def render_parent_progress_portal(parent_email: str) -> None:
     st.caption(
         f"Class: **{rec['class_name']}** • Required Attendance Cutoff:"
         f" **{rec['threshold']}%** • Student Email:"
-        f" **{rec['email'] or 'Not assigned'}**"
+        f" **{rec['email'] or 'Not assigned'}** • Parent Email:"
+        f" **{rec['parent_email'] or 'Not assigned'}**"
     )
 
     m1, m2, m3, m4 = st.columns(4)
@@ -3579,11 +3653,14 @@ st.markdown(
 init_state()
 
 # ==========================================
-# PAGE 1: TEACHER LOGIN, FIRST-TIME SETUP & PARENT LOGIN
+# PAGE 1: TEACHER LOGIN, FIRST-TIME SETUP, STUDENT LOGIN & PARENT LOGIN
 # ==========================================
 if not st.session_state.logged_in:
-  if st.session_state.parent_portal_active:
-    render_parent_progress_portal(st.session_state.parent_lookup_email)
+  if st.session_state.portal_active:
+    render_role_progress_portal(
+        st.session_state.portal_lookup_email,
+        st.session_state.portal_role,
+    )
     st.stop()
 
   db_connected = bool(get_database_url())
@@ -3602,25 +3679,25 @@ if not st.session_state.logged_in:
     st.markdown(
         f"""
         <div class="login-hero">
-            <div class="login-pill">AttendFlow • Executive Teacher &amp; Parent Studio</div>
-            <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Parent Progress View</h1>
+            <div class="login-pill">AttendFlow • Executive Teacher, Student &amp; Parent Studio</div>
+            <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Role Portals</h1>
             <p class="login-hero-sub">
-                Built for clarity across classes and subjects: teachers manage
-                marked attendance and alerts, while parents can sign in with
-                their assigned email to view overall and subject-wise attendance.
+                Teachers manage marked attendance, exact IST time reminders, and
+                alerts, while students and parents have separate portals matched
+                strictly to their own assigned email addresses.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
-                    <strong>Parent Progress Login by Assigned Email</strong>
-                    Enter the parent email assigned to a student to view overall attendance %, subject-wise attendance %, shortfall, and recovery classes.
+                    <strong>Separate Student Login &amp; Parent Login</strong>
+                    Student Login checks assigned student email; Parent Login checks assigned parent email independently.
+                </div>
+                <div class="login-feature-item">
+                    <strong>Exact IST Date &amp; Time Reminders</strong>
+                    Schedule reminders with an IST date and HH:MM time so they trigger only when that timestamp arrives.
                 </div>
                 <div class="login-feature-item">
                     <strong>Optional Extra Messaging (Twilio SMS / WhatsApp)</strong>
                     Use normal Gmail email by default, or toggle optional Twilio credentials to send SMS and WhatsApp messages.
-                </div>
-                <div class="login-feature-item">
-                    <strong>7 Structured Teacher Slots</strong>
-                    01 Attendance Alert • 02 Personal Mail • 03 Scheduled Reminders • 04 Subject Performance • 05 Trace Emails • 06 Student Info • 07 Defaulter List.
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #99f6e4;">
@@ -3636,14 +3713,15 @@ if not st.session_state.logged_in:
       st.markdown("### Welcome to AttendFlow")
       st.caption(
           "Teachers can **Sign In**, complete **First-Time Setup**, or **Reset"
-          " Password**. Parents can open **Parent Login** with their assigned"
-          " parent email."
+          " Password**. Students and parents can use **Student Login** or"
+          " **Parent Login** with their respective email."
       )
 
       auth_modes = [
           "Sign In",
           "First-Time Setup",
           "Reset Password",
+          "Student Login",
           "Parent Login",
       ]
       mode_choice = st.radio(
@@ -3716,7 +3794,7 @@ if not st.session_state.logged_in:
                   saved_enc_pw
               )
               st.session_state.logged_in = True
-              st.session_state.parent_portal_active = False
+              st.session_state.portal_active = False
               st.session_state.current_view = "hub"
               save_persistent_data(clean_si_email)
               st.rerun()
@@ -3838,7 +3916,7 @@ if not st.session_state.logged_in:
                 )
               else:
                 st.session_state.logged_in = True
-                st.session_state.parent_portal_active = False
+                st.session_state.portal_active = False
                 st.session_state.current_view = "hub"
                 st.rerun()
 
@@ -3920,26 +3998,62 @@ if not st.session_state.logged_in:
               )
             else:
               st.session_state.logged_in = True
-              st.session_state.parent_portal_active = False
+              st.session_state.portal_active = False
               st.session_state.current_view = "hub"
               st.rerun()
 
-      else:
-        st.markdown("#### Parent Progress Lookup")
+      elif mode_choice == "Student Login":
+        st.markdown("#### Student Progress Login")
         st.caption(
-            "Enter the **Parent Email** assigned to your student to view"
+            "Enter your assigned **Student Email** to view your overall"
+            " attendance % and subject-wise attendance %."
+        )
+        sl_email = st.text_input(
+            "Assigned Student Email Address",
+            value=(
+                st.session_state.portal_lookup_email
+                if st.session_state.portal_role == "student"
+                else ""
+            ),
+            placeholder="student@example.com",
+            key="sl_email_input",
+        )
+        clean_sl_email = sl_email.strip().lower()
+
+        if st.button(
+            "View Student Progress",
+            type="primary",
+            key="sl_submit_btn",
+            use_container_width=True,
+        ):
+          if not is_valid_email(clean_sl_email):
+            st.warning("Please enter a valid student email address.")
+          else:
+            st.session_state.portal_lookup_email = clean_sl_email
+            st.session_state.portal_role = "student"
+            st.session_state.portal_active = True
+            st.rerun()
+
+      else:
+        st.markdown("#### Parent Progress Login")
+        st.caption(
+            "Enter the **Parent Email** assigned to your child to view"
             " overall attendance % and subject-wise attendance %."
         )
         pl_email = st.text_input(
             "Assigned Parent Email Address",
-            value=st.session_state.parent_lookup_email,
+            value=(
+                st.session_state.portal_lookup_email
+                if st.session_state.portal_role == "parent"
+                else ""
+            ),
             placeholder="parent@example.com",
             key="pl_email_input",
         )
         clean_pl_email = pl_email.strip().lower()
 
         if st.button(
-            "View Student Progress",
+            "View Child Progress (Parent)",
             type="primary",
             key="pl_submit_btn",
             use_container_width=True,
@@ -3947,8 +4061,9 @@ if not st.session_state.logged_in:
           if not is_valid_email(clean_pl_email):
             st.warning("Please enter a valid parent email address.")
           else:
-            st.session_state.parent_lookup_email = clean_pl_email
-            st.session_state.parent_portal_active = True
+            st.session_state.portal_lookup_email = clean_pl_email
+            st.session_state.portal_role = "parent"
+            st.session_state.portal_active = True
             st.rerun()
 
   st.stop()
@@ -4774,26 +4889,30 @@ elif st.session_state.current_view == "slot_2":
           st.warning(err_msg)
 
 # ------------------------------------------
-# SLOT 03: SCHEDULED REMINDERS
+# SLOT 03: SCHEDULED REMINDERS (EXACT IST DATE & TIME)
 # ------------------------------------------
 elif st.session_state.current_view == "slot_6":
   render_quick_class_switcher(active_cls, key_prefix="slot6")
   classes_map: dict[str, dict] = st.session_state.classes
   all_class_ids = list(classes_map.keys())
-  today_ist = ist_today()
+  now_ist = ist_now()
+  today_ist = now_ist.date()
+  default_rem_time = time(now_ist.hour, now_ist.minute)
 
   with st.container(border=True):
-    st.subheader("Create Scheduled Reminder")
+    st.subheader("Create Scheduled Reminder (Exact IST Date & Time)")
     st.caption(
-        "Set a reminder for a specific date (IST) and choose **Specific"
-        " Class(es)** or **Total Classes (All Classes)**. When that date"
-        " arrives, a notification email is sent to you (**"
+        "Set a reminder for a specific **IST Date & Time** and choose"
+        " **Specific Class(es)** or **Total Classes (All Classes)**. When that"
+        " IST timestamp arrives (while the app is open/checked), a"
+        " notification email goes to you (**"
         + st.session_state.teacher_email
-        + "**) and reminder emails are sent to all students in the selected"
-        " class(es)."
+        + "**) and reminder emails go to students."
     )
 
-    r_top1, r_top2 = st.columns([1.45, 1.0], vertical_alignment="bottom")
+    r_top1, r_top2, r_top3 = st.columns(
+        [1.45, 0.95, 0.95], vertical_alignment="bottom"
+    )
     with r_top1:
       rem_title = st.text_input(
           "Reminder Title *",
@@ -4806,6 +4925,22 @@ elif st.session_state.current_view == "slot_6":
           value=today_ist,
           key="slot6_rem_date",
       )
+    with r_top3:
+      rem_time = st.time_input(
+          "Reminder Time (IST) *",
+          value=default_rem_time,
+          key="slot6_rem_time",
+      )
+
+    rem_time_str = rem_time.strftime("%H:%M")
+    target_rem_dt = datetime(
+        rem_date.year,
+        rem_date.month,
+        rem_date.day,
+        rem_time.hour,
+        rem_time.minute,
+        tzinfo=IST_TZ,
+    )
 
     rem_scope = st.radio(
         "Target Class Scope",
@@ -4821,7 +4956,8 @@ elif st.session_state.current_view == "slot_6":
       )
       st.info(
           f"Applies to **Total Classes ({len(chosen_rem_cids)} class(es))**"
-          f" covering **{total_rem_students}** total student(s)."
+          f" covering **{total_rem_students}** total student(s) at"
+          f" **{rem_date} {rem_time_str} IST**."
       )
     else:
       chosen_rem_cids = st.multiselect(
@@ -4843,7 +4979,8 @@ elif st.session_state.current_view == "slot_6":
       )
       st.info(
           f"Applies to **{len(chosen_rem_cids)} selected class(es)** covering"
-          f" **{spec_students}** student(s)."
+          f" **{spec_students}** student(s) at **{rem_date} {rem_time_str}"
+          " IST**."
       )
 
     ed_s_col, ed_t_col = st.columns(2, gap="large")
@@ -4852,11 +4989,14 @@ elif st.session_state.current_view == "slot_6":
         st.markdown("#### Student Reminder Email (`Dear {name}`)")
         st.caption(
             "Placeholders: `{name}`, `{class_name}`, `{roll_no}`, `{title}`,"
-            " `{reminder_date}`"
+            " `{reminder_date}`, `{reminder_time}`"
         )
         rem_stud_subj = st.text_input(
             "Student Reminder Subject",
-            value="Reminder: {title} — {class_name} ({reminder_date})",
+            value=(
+                "Reminder: {title} — {class_name} ({reminder_date}"
+                " {reminder_time} IST)"
+            ),
             key="slot6_stud_subj",
         )
         rem_stud_body = st.text_area(
@@ -4866,7 +5006,8 @@ elif st.session_state.current_view == "slot_6":
                 "This is an automated reminder for {class_name} (Roll No:"
                 " {roll_no}) regarding:\n"
                 "- Event / Task: {title}\n"
-                "- Scheduled Date: {reminder_date}\n\n"
+                "- Scheduled Date & Time: {reminder_date} at {reminder_time}"
+                " IST\n\n"
                 "Please be prepared on time.\n\n"
                 "Regards,\nClass Teacher"
             ),
@@ -4878,20 +5019,23 @@ elif st.session_state.current_view == "slot_6":
       with st.container(border=True):
         st.markdown("#### Teacher Notification Email")
         st.caption(
-            "Placeholders: `{title}`, `{reminder_date}`, `{classes_summary}`,"
-            " `{student_count}`"
+            "Placeholders: `{title}`, `{reminder_date}`, `{reminder_time}`,"
+            " `{classes_summary}`, `{student_count}`"
         )
         rem_teach_subj = st.text_input(
             "Teacher Notification Subject",
-            value="Teacher Reminder Due: {title} ({reminder_date})",
+            value=(
+                "Teacher Reminder Due: {title} ({reminder_date}"
+                " {reminder_time} IST)"
+            ),
             key="slot6_teach_subj",
         )
         rem_teach_body = st.text_area(
             "Teacher Notification Message",
             value=(
                 "Hello Teacher,\n\n"
-                "Your scheduled reminder '{title}' for {classes_summary} has"
-                " arrived today ({reminder_date}).\n"
+                "Your scheduled reminder '{title}' for {classes_summary} is"
+                " due now ({reminder_date} {reminder_time} IST).\n"
                 "Student reminder emails have been sent to {student_count}"
                 " student(s).\n\n"
                 "Regards,\nAttendFlow Studio"
@@ -4920,6 +5064,7 @@ elif st.session_state.current_view == "slot_6":
             "id": rem_id,
             "title": rem_title.strip(),
             "reminder_date": str(rem_date),
+            "reminder_time": rem_time_str,
             "scope_mode": rem_scope,
             "class_ids": list(chosen_rem_cids),
             "class_names": (
@@ -4936,17 +5081,18 @@ elif st.session_state.current_view == "slot_6":
             "status": "Scheduled",
             "created_at": ist_now().strftime("%Y-%m-%d %H:%M IST"),
             "sent_at": "",
-            "last_result": "Waiting for scheduled date",
+            "last_result": f"Waiting for {rem_date} {rem_time_str} IST",
         }
         st.session_state.scheduled_reminders.insert(0, new_rem)
 
-        if str(rem_date) <= str(today_ist):
+        if target_rem_dt <= ist_now():
           with st.spinner(
-              "Reminder date is today (IST) — notifying teacher & sending"
+              "Scheduled IST time has arrived — notifying teacher & sending"
               " student reminders..."
           ):
             ok, fail, t_ok, errs = execute_reminder_dispatch(
-                new_rem, trigger_reason=f"Due Date ({rem_date})"
+                new_rem,
+                trigger_reason=f"Due Time ({rem_date} {rem_time_str} IST)",
             )
           new_rem["status"] = "Sent"
           new_rem["sent_at"] = ist_now().strftime("%Y-%m-%d %H:%M IST")
@@ -4956,17 +5102,17 @@ elif st.session_state.current_view == "slot_6":
           )
           save_persistent_data()
           st.success(
-              f"Reminder '{rem_title.strip()}' triggered immediately! Teacher"
-              f" notified: {'Yes' if t_ok else 'No'} • Sent {ok} student"
-              f" reminder(s) ({fail} failed)."
+              f"Reminder '{rem_title.strip()}' triggered! Teacher notified:"
+              f" {'Yes' if t_ok else 'No'} • Sent {ok} student reminder(s)"
+              f" ({fail} failed)."
           )
           for e in errs[:5]:
             st.warning(e)
         else:
           save_persistent_data()
           st.success(
-              f"Scheduled reminder '{rem_title.strip()}' for **{rem_date}**"
-              f" IST ({new_rem['class_names']})."
+              f"Scheduled reminder '{rem_title.strip()}' for **{rem_date}"
+              f" {rem_time_str} IST** ({new_rem['class_names']})."
           )
         st.rerun()
 
@@ -4985,7 +5131,9 @@ elif st.session_state.current_view == "slot_6":
           for m in triggered_msgs:
             st.success(m)
         else:
-          st.info("No reminders due today (IST) or earlier.")
+          st.info(
+              f"No reminders due at or before {ist_now().strftime('%Y-%m-%d %H:%M IST')}."
+          )
 
     reminders_list = [
         r
@@ -4996,12 +5144,13 @@ elif st.session_state.current_view == "slot_6":
     if not reminders_list:
       st.info(
           "No reminders scheduled yet. Use the form above to schedule a"
-          " reminder for a specific date."
+          " reminder for a specific IST date and time."
       )
     else:
       rem_df = pd.DataFrame([
           {
               "Reminder Date": r.get("reminder_date", ""),
+              "Time (IST)": r.get("reminder_time", "09:00"),
               "Title": r.get("title", ""),
               "Scope": r.get("scope_mode", ""),
               "Target Classes": r.get("class_names", ""),
@@ -5018,8 +5167,9 @@ elif st.session_state.current_view == "slot_6":
         rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
         with rc1:
           st.markdown(
-              f"**{r_item.get('title', 'Reminder')}** — Date:"
-              f" `{r_item.get('reminder_date', '')}` •"
+              f"**{r_item.get('title', 'Reminder')}** —"
+              f" `{r_item.get('reminder_date', '')}"
+              f" {r_item.get('reminder_time', '09:00')} IST` •"
               f" *{r_item.get('class_names', '')}* ({r_item.get('status', 'Scheduled')})"
           )
         with rc2:
