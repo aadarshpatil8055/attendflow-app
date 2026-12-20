@@ -19,6 +19,11 @@ try:
 except Exception:
   psycopg = None
 
+try:
+  from twilio.rest import Client as TwilioClient
+except Exception:
+  TwilioClient = None
+
 STATE_FILE = Path("teacher_portal_data.json")
 LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
 IST_TZ = ZoneInfo("Asia/Kolkata")
@@ -87,6 +92,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "name": "Aadarsh Patil",
         "email": "aadarshpatil7620@gmail.com",
         "parent_email": "aadarshpatil80555@gmail.com",
+        "phone": "",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -98,6 +104,7 @@ DEFAULT_STUDENTS_CLASS_1 = [
         "name": "Priya Patel",
         "email": "priya.student@example.com",
         "parent_email": "priya.parent@example.com",
+        "phone": "",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -112,6 +119,7 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "name": "Aarav Kulkarni",
         "email": "aarav.student201@example.com",
         "parent_email": "aarav.parent201@example.com",
+        "phone": "",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -123,6 +131,7 @@ DEFAULT_STUDENTS_CLASS_2 = [
         "name": "Meera Joshi",
         "email": "meera.student202@example.com",
         "parent_email": "meera.parent202@example.com",
+        "phone": "",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -226,7 +235,8 @@ SLOTS_CONFIG = [
         "summary": (
             "Drop marked attendance files in boxes to auto-calculate overall"
             " % and send separate low-attendance alerts to Students ('Dear"
-            " {name}') and Parents ('Dear Parent of {name}')."
+            " {name}') and Parents ('Dear Parent of {name}') via Email (plus"
+            " optional Twilio SMS / WhatsApp)."
         ),
         "points": [
             (
@@ -236,7 +246,8 @@ SLOTS_CONFIG = [
             (
                 "Automatically sends separate low-attendance emails to Student"
                 " Email ('Dear {name}') and Parent Email ('Dear Parent of"
-                " {name}') by default."
+                " {name}') by default, with optional SMS/WhatsApp if Twilio"
+                " is enabled."
             ),
             (
                 "Edit either template in Slot 01 anytime, or toggle off"
@@ -251,14 +262,14 @@ SLOTS_CONFIG = [
         "tag": "PERSONAL & CLASS MAILS",
         "title": "Personal Notification Send Email",
         "summary": (
-            "Send separate customized emails to Students ('Dear {name}') and"
+            "Send separate customized messages to Students ('Dear {name}') and"
             " Parents ('Dear Parent of {name}') with independent message"
             " editors."
         ),
         "points": [
             (
-                "Edit the Student Email ('Dear {name}') and Parent Email ('Dear"
-                " Parent of {name}') independently before sending."
+                "Edit the Student Message ('Dear {name}') and Parent Message"
+                " ('Dear Parent of {name}') independently before sending."
             ),
             (
                 "Target individual student(s) in the active class or select"
@@ -355,16 +366,17 @@ SLOTS_CONFIG = [
         "title": "Adding Student Info",
         "summary": (
             "Add individual students or bulk-import Student Info (.csv /"
-            " .xlsx) with Roll No, Name, Student Email, and Parent Email."
+            " .xlsx) with Roll No, Name, Student Email, Parent Email, and"
+            " Phone."
         ),
         "points": [
             (
                 "Add single students (Roll No, Student Name, Student Email,"
-                " Parent Email) to the active class."
+                " Parent Email, Phone) to the active class."
             ),
             (
-                "Import .csv or .xlsx rosters (including parent_email) to"
-                " replace or merge by Roll No."
+                "Import .csv or .xlsx rosters (including parent_email and"
+                " phone) to replace or merge by Roll No."
             ),
             (
                 "Edit contact details while calculated overall % stays"
@@ -403,6 +415,79 @@ SLOTS_CONFIG = [
 def is_valid_email(val: str) -> bool:
   s = str(val or "").strip()
   return "@" in s and "." in s.split("@")[-1]
+
+
+def normalize_phone_e164(raw_phone: str, default_cc: str = "+91") -> str:
+  digits = re.sub(r"\D", "", str(raw_phone or ""))
+  if not digits:
+    return ""
+  if len(digits) == 10:
+    return f"{default_cc}{digits}"
+  if digits.startswith("91") and len(digits) == 12:
+    return f"+{digits}"
+  return f"+{digits}"
+
+
+def is_valid_e164_phone(phone_val: str) -> bool:
+  return bool(re.fullmatch(r"\+[1-9]\d{7,14}", str(phone_val or "").strip()))
+
+
+def has_twilio_configured() -> bool:
+  sid = str(st.session_state.get("twilio_account_sid", "")).strip()
+  tok = str(st.session_state.get("twilio_auth_token", "")).strip()
+  sms_from = str(st.session_state.get("twilio_sms_from", "")).strip()
+  wa_from = str(st.session_state.get("twilio_whatsapp_from", "")).strip()
+  return bool(
+      TwilioClient is not None and sid and tok and (sms_from or wa_from)
+  )
+
+
+def send_twilio_sms(to_phone: str, body_text: str) -> tuple[bool, str]:
+  formatted_to = normalize_phone_e164(to_phone)
+  if not is_valid_e164_phone(formatted_to):
+    return False, f"Invalid SMS phone number: {to_phone}"
+  if TwilioClient is None:
+    return False, "Twilio SDK not installed. Run: pip install twilio"
+  sid = str(st.session_state.get("twilio_account_sid", "")).strip()
+  tok = str(st.session_state.get("twilio_auth_token", "")).strip()
+  sms_from = str(st.session_state.get("twilio_sms_from", "")).strip()
+  if not sid or not tok or not sms_from:
+    return False, "Twilio SMS credentials or SMS From number not configured."
+  try:
+    client = TwilioClient(sid, tok)
+    msg = client.messages.create(
+        body=body_text, from_=sms_from, to=formatted_to
+    )
+    return True, f"SMS sent ({msg.sid})"
+  except Exception as exc:
+    return False, f"SMS failed ({formatted_to}): {exc}"
+
+
+def send_twilio_whatsapp(to_phone: str, body_text: str) -> tuple[bool, str]:
+  formatted_to = normalize_phone_e164(to_phone)
+  if not is_valid_e164_phone(formatted_to):
+    return False, f"Invalid WhatsApp number: {to_phone}"
+  if TwilioClient is None:
+    return False, "Twilio SDK not installed. Run: pip install twilio"
+  sid = str(st.session_state.get("twilio_account_sid", "")).strip()
+  tok = str(st.session_state.get("twilio_auth_token", "")).strip()
+  wa_from = str(st.session_state.get("twilio_whatsapp_from", "")).strip()
+  if not sid or not tok or not wa_from:
+    return (
+        False,
+        "Twilio WhatsApp credentials or WhatsApp From number not configured.",
+    )
+  wa_sender = (
+      wa_from if wa_from.startswith("whatsapp:") else f"whatsapp:{wa_from}"
+  )
+  try:
+    client = TwilioClient(sid, tok)
+    msg = client.messages.create(
+        body=body_text, from_=wa_sender, to=f"whatsapp:{formatted_to}"
+    )
+    return True, f"WhatsApp sent ({msg.sid})"
+  except Exception as exc:
+    return False, f"WhatsApp failed ({formatted_to}): {exc}"
 
 
 def normalize_subject_name(raw_name: str) -> str:
@@ -660,6 +745,8 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   email = str(student.get("email", "")).strip()
   raw_parent = str(student.get("parent_email", "")).strip()
   parent_email = raw_parent if raw_parent else email
+  raw_phone = str(student.get("phone", "") or "").strip()
+  phone = normalize_phone_e164(raw_phone) if raw_phone else ""
 
   has_pct = bool(student.get("has_attendance", False))
   pres_u = float(student.get("present_units", 0.0) or 0.0)
@@ -685,6 +772,7 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
       "name": name,
       "email": email,
       "parent_email": parent_email,
+      "phone": phone,
       "present_units": pres_u,
       "total_units": tot_u,
       "attendance_pct": pct,
@@ -835,9 +923,26 @@ def build_workspace_payload(email_key: str) -> dict:
       else str(acct_entry.get("encrypted_app_password", ""))
   )
 
+  raw_tw_tok = str(st.session_state.get("twilio_auth_token", "") or "").strip()
+  stored_enc_tw_tok = (
+      encrypt_app_password(raw_tw_tok)
+      if raw_tw_tok
+      else str(acct_entry.get("encrypted_twilio_auth_token", ""))
+  )
+
   return {
       "password": acct_entry.get("password"),
       "encrypted_app_password": stored_enc_pw,
+      "twilio_account_sid": str(
+          st.session_state.get("twilio_account_sid", "") or ""
+      ).strip(),
+      "encrypted_twilio_auth_token": stored_enc_tw_tok,
+      "twilio_sms_from": str(
+          st.session_state.get("twilio_sms_from", "") or ""
+      ).strip(),
+      "twilio_whatsapp_from": str(
+          st.session_state.get("twilio_whatsapp_from", "") or ""
+      ).strip(),
       "classes": st.session_state.get("classes", {}),
       "active_class_id": st.session_state.get(
           "active_class_id", active_cls["id"]
@@ -912,6 +1017,9 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
   saved_enc_pw = str(data.get("encrypted_app_password", "") or "").strip()
   decrypted_pw = decrypt_app_password(saved_enc_pw)
 
+  saved_enc_tw = str(data.get("encrypted_twilio_auth_token", "") or "").strip()
+  decrypted_tw = decrypt_app_password(saved_enc_tw)
+
   prev_acct = (
       st.session_state.teacher_accounts.get(clean_email, {})
       if isinstance(st.session_state.teacher_accounts, dict)
@@ -926,8 +1034,20 @@ def apply_workspace_to_session(email_key: str, data: dict) -> None:
       "password": pw_obj,
       "encrypted_app_password": saved_enc_pw
       or prev_acct.get("encrypted_app_password", ""),
+      "encrypted_twilio_auth_token": saved_enc_tw
+      or prev_acct.get("encrypted_twilio_auth_token", ""),
   }
   st.session_state.teacher_app_password = decrypted_pw
+  st.session_state.twilio_account_sid = str(
+      data.get("twilio_account_sid", "") or ""
+  ).strip()
+  st.session_state.twilio_auth_token = decrypted_tw
+  st.session_state.twilio_sms_from = str(
+      data.get("twilio_sms_from", "") or ""
+  ).strip()
+  st.session_state.twilio_whatsapp_from = str(
+      data.get("twilio_whatsapp_from", "") or ""
+  ).strip()
 
   classes_map, first_id = normalize_classes(data.get("classes"))
   st.session_state.classes = classes_map
@@ -1046,7 +1166,6 @@ def load_teacher_workspace(email_key: str) -> dict:
 
 
 def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]:
-  """Searches available workspaces/classes for students assigned to the given parent_email."""
   target_email = str(parent_email_query or "").strip().lower()
   if not target_email:
     return []
@@ -1064,13 +1183,11 @@ def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]
           if isinstance(v, dict)
       }
 
-  # Include current session workspace if a teacher is logged in or active
   cur_teacher = str(st.session_state.get("teacher_email", "")).strip().lower()
   if cur_teacher or st.session_state.get("classes"):
     session_payload = build_workspace_payload(cur_teacher or "default_session")
     all_workspaces[cur_teacher or "default_session"] = session_payload
 
-  # Fallback to default classes if no workspaces exist yet
   if not all_workspaces:
     all_workspaces["default_demo"] = {"classes": make_default_classes()}
 
@@ -1145,7 +1262,11 @@ def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]
             ):
               matched_s = rv
               break
-          s_has = bool(matched_s.get("has_attendance", False)) if matched_s else False
+          s_has = (
+              bool(matched_s.get("has_attendance", False))
+              if matched_s
+              else False
+          )
           s_pres = (
               float(matched_s.get("present_units", 0.0) or 0.0)
               if matched_s
@@ -1197,6 +1318,7 @@ def find_student_progress_by_parent_email(parent_email_query: str) -> list[dict]
             "name": s_clean["name"],
             "email": s_clean["email"],
             "parent_email": s_clean["parent_email"],
+            "phone": s_clean["phone"],
             "present_units": round(pres_u, 1),
             "total_units": round(tot_u, 1),
             "attendance_pct": pct,
@@ -1284,7 +1406,6 @@ def render_message_text(
 def execute_reminder_dispatch(
     rem_item: dict, trigger_reason: str = "Scheduled Date Reached"
 ) -> tuple[int, int, bool, list[str]]:
-  """Dispatches teacher notification email and student reminder emails for a reminder item."""
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
   app_password = normalize_app_password(
       st.session_state.get("teacher_app_password", "")
@@ -1306,9 +1427,7 @@ def execute_reminder_dispatch(
     target_cids = list(classes_map.keys())
   else:
     target_cids = [
-        cid
-        for cid in (rem_item.get("class_ids") or [])
-        if cid in classes_map
+        cid for cid in (rem_item.get("class_ids") or []) if cid in classes_map
     ]
 
   title_txt = str(rem_item.get("title", "Class Reminder")).strip()
@@ -1492,7 +1611,6 @@ def execute_reminder_dispatch(
 
 
 def process_due_scheduled_reminders() -> list[str]:
-  """Automatically checks and dispatches any pending reminders whose scheduled date <= today (IST)."""
   if not st.session_state.get("logged_in"):
     return []
   sender_email = str(st.session_state.get("teacher_email", "")).strip()
@@ -1568,6 +1686,8 @@ def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
       "email",
       "student_email",
       "parent_email",
+      "phone",
+      "mobile",
       "attendance",
       "attendance_pct",
       "percentage",
@@ -1691,6 +1811,7 @@ def _resolve_or_create_student(
         "name": str(row_data.get("name") or f"Student {new_r}").strip(),
         "email": str(row_data.get("email") or "").strip(),
         "parent_email": p_mail,
+        "phone": "",
         "present_units": 0.0,
         "total_units": 0.0,
         "attendance_pct": 0.0,
@@ -1940,6 +2061,7 @@ def compute_subject_summary(
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
     parent_email = str(s.get("parent_email", "")).strip()
+    phone = str(s.get("phone", "") or "").strip()
 
     s_map = s.get("subjects") if isinstance(s.get("subjects"), dict) else {}
     matched_entry = None
@@ -1990,6 +2112,7 @@ def compute_subject_summary(
         "name": name,
         "email": email,
         "parent_email": parent_email,
+        "phone": phone,
         "present_units": round(pres_u, 1),
         "total_units": round(tot_u, 1),
         "attendance": pct,
@@ -2034,6 +2157,18 @@ def init_state() -> None:
     st.session_state.teacher_email = ""
   if "teacher_app_password" not in st.session_state:
     st.session_state.teacher_app_password = ""
+  if "twilio_account_sid" not in st.session_state:
+    st.session_state.twilio_account_sid = ""
+  if "twilio_auth_token" not in st.session_state:
+    st.session_state.twilio_auth_token = ""
+  if "twilio_sms_from" not in st.session_state:
+    st.session_state.twilio_sms_from = ""
+  if "twilio_whatsapp_from" not in st.session_state:
+    st.session_state.twilio_whatsapp_from = ""
+  if "enable_extra_sms" not in st.session_state:
+    st.session_state.enable_extra_sms = False
+  if "enable_extra_whatsapp" not in st.session_state:
+    st.session_state.enable_extra_whatsapp = False
   if "loaded_email_key" not in st.session_state:
     st.session_state.loaded_email_key = ""
   if "classes" not in st.session_state:
@@ -2097,6 +2232,9 @@ def ensure_email_loaded(email_key: str, force_reload: bool = False) -> dict:
         {
             "password": acct.get("password"),
             "encrypted_app_password": acct.get("encrypted_app_password", ""),
+            "encrypted_twilio_auth_token": acct.get(
+                "encrypted_twilio_auth_token", ""
+            ),
         }
         if isinstance(acct, dict)
         else {}
@@ -2130,6 +2268,7 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
     name = str(s.get("name", "Student")).strip()
     email = str(s.get("email", "")).strip()
     parent_email = str(s.get("parent_email", "")).strip()
+    phone = str(s.get("phone", "") or "").strip()
     has_pct = bool(s.get("has_attendance", False))
     pres_u = float(s.get("present_units", 0.0) or 0.0)
     tot_u = float(s.get("total_units", 0.0) or 0.0)
@@ -2158,6 +2297,7 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
         "name": name,
         "email": email,
         "parent_email": parent_email,
+        "phone": phone,
         "attendance": pct,
         "shortfall": shortfall,
         "recovery_classes": recovery_cls,
@@ -2168,11 +2308,38 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
   return pd.DataFrame(rows)
 
 
+def _send_extra_channels_for_student(
+    s_name: str,
+    s_phone: str,
+    s_att: float,
+    threshold: int,
+    class_name: str,
+    roll_no: str,
+    custom_body: str | None = None,
+) -> list[str]:
+  notes: list[str] = []
+  use_sms = bool(st.session_state.get("enable_extra_sms", False))
+  use_wa = bool(st.session_state.get("enable_extra_whatsapp", False))
+  if not (use_sms or use_wa) or not s_phone:
+    return notes
+
+  msg_txt = custom_body or (
+      f"Attendance Alert ({class_name}): {s_name} (Roll {roll_no}) has"
+      f" {s_att:.1f}% attendance, below the {threshold}% limit as of"
+      f" {ist_today()}."
+  )
+  if use_sms:
+    ok_s, info_s = send_twilio_sms(s_phone, msg_txt)
+    notes.append(f"{s_name} [SMS]: {info_s}" if not ok_s else f"{s_name} [SMS {s_phone}]")
+  if use_wa:
+    ok_w, info_w = send_twilio_whatsapp(s_phone, msg_txt)
+    notes.append(f"{s_name} [WhatsApp]: {info_w}" if not ok_w else f"{s_name} [WhatsApp {s_phone}]")
+  return notes
+
+
 def dispatch_defaulter_emails(
     defaulters_df: pd.DataFrame, trigger_label: str, class_obj: dict
 ) -> tuple[int, int, list[str]]:
-  """Automatically sends separate low-attendance emails to Parent ('Dear Parent of {name}')
-  and Student ('Dear {name}'), using the editable templates."""
   sent_ok = 0
   sent_fail = 0
   sent_names = []
@@ -2209,6 +2376,7 @@ def dispatch_defaulter_emails(
         s_roll = str(student.get("roll_no", "")).strip()
         s_email = str(student.get("email") or "").strip()
         p_email = str(student.get("parent_email") or "").strip()
+        s_phone = str(student.get("phone") or "").strip()
         s_att = float(student.get("attendance", 0.0))
 
         if is_valid_email(p_email):
@@ -2281,6 +2449,16 @@ def dispatch_defaulter_emails(
             errors.append(
                 f"{s_name} (Roll {s_roll}): missing or invalid Student Email"
             )
+
+        for extra_note in _send_extra_channels_for_student(
+            s_name, s_phone, s_att, threshold, class_name, s_roll
+        ):
+          if "failed" in extra_note.lower() or "invalid" in extra_note.lower() or "missing" in extra_note.lower() or "not installed" in extra_note.lower():
+            sent_fail += 1
+            errors.append(extra_note)
+          else:
+            sent_ok += 1
+            sent_names.append(extra_note)
   except Exception as smtp_exc:
     return 0, len(defaulters_df), [f"Gmail SMTP error: {smtp_exc}"]
 
@@ -2318,8 +2496,6 @@ def dispatch_subject_defaulter_emails(
     parent_subj_tpl: str,
     parent_body_tpl: str,
 ) -> tuple[int, int, list[str]]:
-  """Sends subject-specific low-attendance emails to defaulters' Student Email
-  and optionally to Parent Email."""
   sent_ok = 0
   sent_fail = 0
   sent_names = []
@@ -2468,8 +2644,6 @@ def send_personal_notification_emails(
     include_parent: bool,
     trigger_label: str,
 ) -> tuple[int, int, list[str]]:
-  """Sends personalized Student email ('Dear {name}') and, when include_parent is True,
-  a separate Parent email ('Dear Parent of {name}')."""
   sent_ok = 0
   sent_fail = 0
   errors: list[str] = []
@@ -2507,10 +2681,11 @@ def send_personal_notification_emails(
         if not isinstance(class_obj, dict) or not isinstance(student, dict):
           continue
         class_name = str(class_obj.get("name", "Class")).strip()
+        threshold_val = int(class_obj.get("threshold", 75) or 75)
         stat_bucket = per_class_stats.setdefault(
             class_name,
             {
-                "threshold": class_obj.get("threshold", 75),
+                "threshold": threshold_val,
                 "ok": 0,
                 "fail": 0,
                 "names": [],
@@ -2521,6 +2696,8 @@ def send_personal_notification_emails(
         s_roll = str(student.get("roll_no", idx + 101)).strip()
         s_email = str(student.get("email") or "").strip()
         p_email = str(student.get("parent_email") or "").strip()
+        s_phone = str(student.get("phone") or "").strip()
+        s_att = float(student.get("attendance_pct", 0.0) or 0.0)
 
         replacements = {
             "name": s_name,
@@ -2579,6 +2756,25 @@ def send_personal_notification_emails(
                 f"[{class_name}] {s_name} (Roll {s_roll}): Include Parent"
                 " selected, but Parent Email is missing or invalid"
             )
+
+        rendered_extra_body = _render_personal(student_body, replacements)
+        for extra_note in _send_extra_channels_for_student(
+            s_name,
+            s_phone,
+            s_att,
+            threshold_val,
+            class_name,
+            s_roll,
+            custom_body=rendered_extra_body,
+        ):
+          if "failed" in extra_note.lower() or "invalid" in extra_note.lower() or "missing" in extra_note.lower() or "not installed" in extra_note.lower():
+            sent_fail += 1
+            stat_bucket["fail"] += 1
+            errors.append(f"[{class_name}] {extra_note}")
+          else:
+            sent_ok += 1
+            stat_bucket["ok"] += 1
+            stat_bucket["names"].append(extra_note)
 
       ts_str = ist_now().strftime("%Y-%m-%d %H:%M IST")
       parent_tag = " + Parents" if include_parent else ""
@@ -2681,6 +2877,71 @@ def render_app_password_manager(key_prefix: str) -> None:
             "16-character Gmail App Password updated and saved securely!"
         )
         st.rerun()
+
+
+def render_twilio_manager(key_prefix: str) -> None:
+  tw_active = has_twilio_configured()
+  sid_val = str(st.session_state.get("twilio_account_sid", "") or "").strip()
+  status_txt = (
+      f"Configured ({sid_val[:6]}...)" if sid_val else "Optional • Off (Email Only)"
+  )
+  with st.expander(
+      f"Optional Extra Messaging (Twilio SMS / WhatsApp — {status_txt})",
+      expanded=False,
+  ):
+    st.caption(
+        "Normal Gmail email works without Twilio. Add Twilio credentials here"
+        " only if you want SMS or WhatsApp alongside Email."
+    )
+    with st.form(f"twilio_cfg_form_{key_prefix}"):
+      in_sid = st.text_input(
+          "Twilio Account SID",
+          value=sid_val,
+          placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      )
+      in_tok = st.text_input(
+          "Twilio Auth Token",
+          type="password",
+          placeholder="Enter new or keep existing Auth Token",
+      )
+      in_sms = st.text_input(
+          "Twilio SMS From Number",
+          value=str(st.session_state.get("twilio_sms_from", "") or ""),
+          placeholder="+1234567890",
+      )
+      in_wa = st.text_input(
+          "Twilio WhatsApp From Number",
+          value=str(st.session_state.get("twilio_whatsapp_from", "") or ""),
+          placeholder="whatsapp:+14155238886",
+      )
+      if st.form_submit_button("Save Twilio Settings", type="primary"):
+        st.session_state.twilio_account_sid = in_sid.strip()
+        if in_tok.strip():
+          st.session_state.twilio_auth_token = in_tok.strip()
+        st.session_state.twilio_sms_from = in_sms.strip()
+        st.session_state.twilio_whatsapp_from = in_wa.strip()
+        save_persistent_data()
+        st.session_state.last_banner_msg = "Twilio settings saved!"
+        st.rerun()
+
+    if tw_active:
+      c_sms, c_wa = st.columns(2)
+      with c_sms:
+        sms_chk = st.checkbox(
+            "Send SMS to Student Phone",
+            value=bool(st.session_state.get("enable_extra_sms", False)),
+            key=f"chk_sms_{key_prefix}",
+        )
+        if sms_chk != st.session_state.enable_extra_sms:
+          st.session_state.enable_extra_sms = sms_chk
+      with c_wa:
+        wa_chk = st.checkbox(
+            "Send WhatsApp to Student Phone",
+            value=bool(st.session_state.get("enable_extra_whatsapp", False)),
+            key=f"chk_wa_{key_prefix}",
+        )
+        if wa_chk != st.session_state.enable_extra_whatsapp:
+          st.session_state.enable_extra_whatsapp = wa_chk
 
 
 def render_quick_class_switcher(active_cls: dict, key_prefix: str) -> None:
@@ -2912,7 +3173,9 @@ def render_parent_progress_portal(parent_email: str) -> None:
     m1, m2, m3, m4 = st.columns(4)
     if rec["has_attendance"]:
       m1.metric("Overall Present %", f"{rec['attendance_pct']:.1f}%")
-      m2.metric("Classes Attended", f"{rec['present_units']} / {rec['total_units']}")
+      m2.metric(
+          "Classes Attended", f"{rec['present_units']} / {rec['total_units']}"
+      )
       m3.metric("Attendance Status", rec["status"])
       if rec["status"] == "Defaulter":
         m4.metric(
@@ -2942,9 +3205,7 @@ def render_parent_progress_portal(parent_email: str) -> None:
           f" requirement ({rec['status']})."
       )
     else:
-      st.info(
-          "Overall attendance has not been uploaded for this student yet."
-      )
+      st.info("Overall attendance has not been uploaded for this student yet.")
 
   with st.container(border=True):
     st.subheader(f"Subject-Wise Progress — {rec['name']}")
@@ -3354,8 +3615,8 @@ if not st.session_state.logged_in:
                     Enter the parent email assigned to a student to view overall attendance %, subject-wise attendance %, shortfall, and recovery classes.
                 </div>
                 <div class="login-feature-item">
-                    <strong>One-Time 16-Char App Password Setup</strong>
-                    Save your Gmail App Password once; sign in next time using only Gmail and Portal Password.
+                    <strong>Optional Extra Messaging (Twilio SMS / WhatsApp)</strong>
+                    Use normal Gmail email by default, or toggle optional Twilio credentials to send SMS and WhatsApp messages.
                 </div>
                 <div class="login-feature-item">
                     <strong>7 Structured Teacher Slots</strong>
@@ -3488,6 +3749,42 @@ if not st.session_state.logged_in:
         )
         cleaned_ca_app = normalize_app_password(ca_app_pass)
         st.caption(f"App Password length: **{len(cleaned_ca_app)} / 16**")
+
+        use_extra_twilio = st.checkbox(
+            "Optional: Enable Extra Messaging System (Twilio SMS / WhatsApp)",
+            value=False,
+            key="ca_use_twilio_chk",
+        )
+        ca_tw_sid = ""
+        ca_tw_tok = ""
+        ca_tw_sms = ""
+        ca_tw_wa = ""
+        if use_extra_twilio:
+          st.caption(
+              "Leave blank if you only want our normal Gmail email system."
+          )
+          ca_tw_sid = st.text_input(
+              "Twilio Account SID",
+              placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              key="ca_tw_sid_input",
+          )
+          ca_tw_tok = st.text_input(
+              "Twilio Auth Token",
+              type="password",
+              placeholder="Your Twilio Auth Token",
+              key="ca_tw_tok_input",
+          )
+          ca_tw_sms = st.text_input(
+              "Twilio SMS From Number (optional)",
+              placeholder="+1234567890",
+              key="ca_tw_sms_input",
+          )
+          ca_tw_wa = st.text_input(
+              "Twilio WhatsApp From Number (optional)",
+              placeholder="whatsapp:+14155238886",
+              key="ca_tw_wa_input",
+          )
+
         clean_ca_email = ca_email.strip().lower()
 
         if st.button(
@@ -3524,6 +3821,10 @@ if not st.session_state.logged_in:
               }
               st.session_state.teacher_email = clean_ca_email
               st.session_state.teacher_app_password = cleaned_ca_app
+              st.session_state.twilio_account_sid = ca_tw_sid.strip()
+              st.session_state.twilio_auth_token = ca_tw_tok.strip()
+              st.session_state.twilio_sms_from = ca_tw_sms.strip()
+              st.session_state.twilio_whatsapp_from = ca_tw_wa.strip()
               st.session_state.classes = make_default_classes()
               st.session_state.active_class_id = "class_1"
               st.session_state.scheduled_reminders = []
@@ -3694,6 +3995,7 @@ if st.session_state.current_view == "hub":
     st.info(alert_txt)
 
   render_app_password_manager(key_prefix="hub")
+  render_twilio_manager(key_prefix="hub")
   render_class_bar(active_cls, key_prefix="hub")
 
   with st.container(border=True):
@@ -3830,6 +4132,9 @@ for alert_txt in due_reminder_alerts:
   st.info(alert_txt)
 
 render_app_password_manager(
+    key_prefix=f"sp_{active_cls['id']}_{st.session_state.current_view}"
+)
+render_twilio_manager(
     key_prefix=f"sp_{active_cls['id']}_{st.session_state.current_view}"
 )
 render_class_bar(
@@ -4101,6 +4406,7 @@ if st.session_state.current_view == "slot_1":
                   "name",
                   "email",
                   "parent_email",
+                  "phone",
                   "attendance",
                   "shortfall",
                   "status",
@@ -4113,6 +4419,7 @@ if st.session_state.current_view == "slot_1":
               "name": "Student Name",
               "email": "Student Email",
               "parent_email": "Parent Email",
+              "phone": "Phone",
               "attendance": st.column_config.NumberColumn(
                   "Overall %", format="%.1f%%"
               ),
@@ -4152,9 +4459,7 @@ elif st.session_state.current_view == "slot_2":
 
     if recipient_scope == "Individual Student(s) in Active Class":
       stud_list = [
-          s
-          for s in (active_cls.get("students") or [])
-          if isinstance(s, dict)
+          s for s in (active_cls.get("students") or []) if isinstance(s, dict)
       ]
       if not stud_list:
         st.warning(
@@ -4522,7 +4827,9 @@ elif st.session_state.current_view == "slot_6":
       chosen_rem_cids = st.multiselect(
           "Choose Specific Class(es)",
           options=all_class_ids,
-          default=[active_cls["id"]] if active_cls["id"] in all_class_ids else [],
+          default=(
+              [active_cls["id"]] if active_cls["id"] in all_class_ids else []
+          ),
           format_func=lambda cid: (
               f"{classes_map[cid]['name']}"
               f" ({len(classes_map[cid].get('students') or [])} students)"
@@ -5295,6 +5602,10 @@ elif st.session_state.current_view == "slot_5":
         f_parent_email = st.text_input(
             "Parent Email ID *", placeholder="rohan.parent@example.com"
         )
+        f_phone = st.text_input(
+            "Phone Number (for SMS / WhatsApp)",
+            placeholder="9876543210 or +919876543210",
+        )
         if st.form_submit_button("Add Student", type="primary"):
           if (
               not f_name.strip()
@@ -5307,11 +5618,17 @@ elif st.session_state.current_view == "slot_5":
             )
           else:
             new_roll = f_roll.strip() or str(len(class_students) + 101)
+            norm_p = (
+                normalize_phone_e164(f_phone.strip())
+                if f_phone.strip()
+                else ""
+            )
             active_cls.setdefault("students", []).append({
                 "roll_no": new_roll,
                 "name": f_name.strip(),
                 "email": f_email.strip(),
                 "parent_email": f_parent_email.strip(),
+                "phone": norm_p,
                 "present_units": 0.0,
                 "total_units": 0.0,
                 "attendance_pct": 0.0,
@@ -5326,7 +5643,7 @@ elif st.session_state.current_view == "slot_5":
       st.subheader("Bulk Upload Student Info (.csv / .xlsx)")
       st.caption(
           f"Upload a spreadsheet for **{active_cls['name']}** with `name`,"
-          " `email`, `parent_email`, and optional `roll_no`."
+          " `email`, `parent_email`, optional `phone`, and optional `roll_no`."
       )
       info_file = st.file_uploader(
           "Upload Student Info File (.csv or .xlsx)",
@@ -5388,6 +5705,12 @@ elif st.session_state.current_view == "slot_5":
                     or pd.isna(r.get("parent_email"))
                     else str(r["parent_email"]).strip()
                 )
+                phone_v = (
+                    ""
+                    if "phone" not in df_info.columns
+                    or pd.isna(r.get("phone"))
+                    else normalize_phone_e164(str(r["phone"]).strip())
+                )
                 roll_v = (
                     str(idx + 101)
                     if "roll_no" not in df_info.columns
@@ -5402,6 +5725,8 @@ elif st.session_state.current_view == "slot_5":
                       "email": email_v,
                       "parent_email": p_email_v
                       or str(prev.get("parent_email", "")).strip(),
+                      "phone": phone_v
+                      or str(prev.get("phone", "") or "").strip(),
                       "present_units": float(
                           prev.get("present_units", 0.0) or 0.0
                       ),
@@ -5438,8 +5763,8 @@ elif st.session_state.current_view == "slot_5":
     with st.container(border=True):
       st.subheader(f"Student Directory — {active_cls['name']}")
       st.caption(
-          "Edit Roll No, Name, Student Email, or Parent Email. Overall % is"
-          " read-only and calculated automatically from Slot 01."
+          "Edit Roll No, Name, Student Email, Parent Email, or Phone. Overall"
+          " % is read-only and calculated automatically from Slot 01."
       )
       if not summary_df.empty:
         edit_df = summary_df[
@@ -5448,6 +5773,7 @@ elif st.session_state.current_view == "slot_5":
                 "name",
                 "email",
                 "parent_email",
+                "phone",
                 "attendance",
                 "status",
             ]
@@ -5462,6 +5788,7 @@ elif st.session_state.current_view == "slot_5":
                 "name": "Student Name",
                 "email": "Student Email",
                 "parent_email": "Parent Email",
+                "phone": "Phone",
                 "attendance": st.column_config.NumberColumn(
                     "Overall %", disabled=True, format="%.1f%%"
                 ),
@@ -5488,6 +5815,8 @@ elif st.session_state.current_view == "slot_5":
                 if pd.isna(r.get("parent_email"))
                 else str(r["parent_email"]).strip()
             )
+            ph_raw = "" if pd.isna(r.get("phone")) else str(r["phone"]).strip()
+            ph_norm = normalize_phone_e164(ph_raw) if ph_raw else ""
             rv = (
                 str(idx + 101)
                 if pd.isna(r.get("roll_no"))
@@ -5500,6 +5829,7 @@ elif st.session_state.current_view == "slot_5":
                   "name": nv,
                   "email": ev,
                   "parent_email": pv,
+                  "phone": ph_norm,
                   "present_units": float(
                       old.get("present_units", 0.0) or 0.0
                   ),
@@ -5551,6 +5881,7 @@ elif st.session_state.current_view == "slot_3":
                   "name",
                   "email",
                   "parent_email",
+                  "phone",
                   "attendance",
                   "shortfall",
                   "recovery_classes",
@@ -5563,6 +5894,7 @@ elif st.session_state.current_view == "slot_3":
               "name": "Student Name",
               "email": "Student Email",
               "parent_email": "Parent Email",
+              "phone": "Phone",
               "attendance": st.column_config.NumberColumn(
                   "Overall %", format="%.1f%%"
               ),
@@ -5585,6 +5917,7 @@ elif st.session_state.current_view == "slot_3":
                     "name",
                     "email",
                     "parent_email",
+                    "phone",
                     "attendance",
                     "shortfall",
                     "recovery_classes",
@@ -5593,9 +5926,7 @@ elif st.session_state.current_view == "slot_3":
             ]
             .to_csv(index=False)
             .encode("utf-8"),
-            file_name=(
-                f"defaulter_list_{active_cls['id']}_{ist_today()}.csv"
-            ),
+            file_name=f"defaulter_list_{active_cls['id']}_{ist_today()}.csv",
             mime="text/csv",
             key=f"download_defaulters_csv_btn_{active_cls['id']}",
             use_container_width=True,
