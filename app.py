@@ -349,7 +349,9 @@ def decrypt_app_password(enc_token: str | None) -> str:
 
 def hash_password(password: str) -> str:
   salt = os.urandom(16).hex()
-  dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+  dk = hashlib.pbkdf2_hmac(
+      "sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000
+  )
   return f"pbkdf2_sha256${salt}${dk.hex()}"
 
 
@@ -361,7 +363,9 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     if len(parts) != 3:
       return False
     _, salt, hex_hash = parts
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000
+    )
     return hmac.compare_digest(dk.hex(), hex_hash)
   return hmac.compare_digest(password, stored_hash)
 
@@ -436,7 +440,9 @@ def sanitize_subject_map(raw_subjects: object) -> dict[str, dict]:
     out[subj_key] = {
         "present_units": round(max(0.0, pres), 2),
         "total_units": round(max(0.0, tot), 2),
-        "attendance_pct": round(max(0.0, min(100.0, pct)), 1) if has_d else 0.0,
+        "attendance_pct": (
+            round(max(0.0, min(100.0, pct)), 1) if has_d else 0.0
+        ),
         "has_data": has_d,
     }
   return out
@@ -1010,17 +1016,29 @@ def save_persistent_data(target_email: str | None = None) -> bool:
   if not clean_email:
     return False
 
+  existing_ws = load_teacher_workspace(clean_email) or {}
   acct = st.session_state.teacher_accounts.setdefault(clean_email, {})
+  if not acct.get("password") and existing_ws.get("password"):
+    acct["password"] = existing_ws["password"]
+
   current_pw = normalize_app_password(
       st.session_state.get("teacher_app_password", "")
   )
   if current_pw:
     acct["encrypted_app_password"] = encrypt_app_password(current_pw)
+  elif not acct.get("encrypted_app_password") and existing_ws.get(
+      "encrypted_app_password"
+  ):
+    acct["encrypted_app_password"] = existing_ws["encrypted_app_password"]
 
   payload = {
       "teacher_email": clean_email,
-      "password": str(acct.get("password") or ""),
-      "encrypted_app_password": str(acct.get("encrypted_app_password") or ""),
+      "password": str(acct.get("password") or existing_ws.get("password") or ""),
+      "encrypted_app_password": str(
+          acct.get("encrypted_app_password")
+          or existing_ws.get("encrypted_app_password")
+          or ""
+      ),
       "twilio_account_sid": str(
           st.session_state.get("twilio_account_sid") or ""
       ).strip(),
@@ -1250,7 +1268,9 @@ def find_student_progress_by_role_email(
     lookup_email: str, role: str
 ) -> list[dict]:
   target = str(lookup_email or "").strip().lower()
-  clean_role = "student" if str(role or "").strip().lower() == "student" else "parent"
+  clean_role = (
+      "student" if str(role or "").strip().lower() == "student" else "parent"
+  )
   if not target:
     return []
 
@@ -1326,13 +1346,31 @@ def find_student_progress_by_role_email(
               if str(k_m).strip().lower() == sb_name.lower():
                 s_info = v_m
                 break
-          s_has = bool(s_info.get("has_data", False)) if isinstance(s_info, dict) else False
-          s_pres = float(s_info.get("present_units", 0.0) or 0.0) if isinstance(s_info, dict) else 0.0
-          s_tot = float(s_info.get("total_units", 0.0) or 0.0) if isinstance(s_info, dict) else 0.0
-          s_pct = float(s_info.get("attendance_pct", 0.0) or 0.0) if (s_has and isinstance(s_info, dict)) else 0.0
+          s_has = (
+              bool(s_info.get("has_data", False))
+              if isinstance(s_info, dict)
+              else False
+          )
+          s_pres = (
+              float(s_info.get("present_units", 0.0) or 0.0)
+              if isinstance(s_info, dict)
+              else 0.0
+          )
+          s_tot = (
+              float(s_info.get("total_units", 0.0) or 0.0)
+              if isinstance(s_info, dict)
+              else 0.0
+          )
+          s_pct = (
+              float(s_info.get("attendance_pct", 0.0) or 0.0)
+              if (s_has and isinstance(s_info, dict))
+              else 0.0
+          )
           s_short = round(max(0.0, float(thresh) - s_pct), 1) if s_has else 0.0
           s_def = s_has and (s_pct < float(thresh))
-          s_rec = estimate_recovery_classes(s_pres, s_tot, thresh) if s_def else 0
+          s_rec = (
+              estimate_recovery_classes(s_pres, s_tot, thresh) if s_def else 0
+          )
 
           if not s_has:
             s_status = "Pending"
@@ -1421,7 +1459,9 @@ def send_twilio_whatsapp(
   if not to_phone_e164:
     return False, "missing or invalid phone number"
   from_addr = (
-      from_wa if from_wa.lower().startswith("whatsapp:") else f"whatsapp:{from_wa}"
+      from_wa
+      if from_wa.lower().startswith("whatsapp:")
+      else f"whatsapp:{from_wa}"
   )
   to_addr = (
       to_phone_e164
@@ -1768,7 +1808,9 @@ def _extract_rows_from_attendance_sheet(
     return [], []
 
   headers_raw = [
-      str(raw_df.iloc[hdr_idx, c]).strip() if pd.notna(raw_df.iloc[hdr_idx, c]) else ""
+      str(raw_df.iloc[hdr_idx, c]).strip()
+      if pd.notna(raw_df.iloc[hdr_idx, c])
+      else ""
       for c in range(len(raw_df.columns))
   ]
   non_empty_cols = [c for c, h in enumerate(headers_raw) if h != ""]
@@ -1934,8 +1976,12 @@ def process_uploaded_attendance_files(
             target_st = by_name[n_key]
 
           if target_st is None:
-            new_roll = str(item.get("roll_no") or (len(students_list) + 101)).strip()
-            new_name = str(item.get("name") or f"Student {new_roll}").strip()
+            new_roll = str(
+                item.get("roll_no") or (len(students_list) + 101)
+            ).strip()
+            new_name = str(
+                item.get("name") or f"Student {new_roll}"
+            ).strip()
             target_st = sanitize_student_record(
                 {
                     "roll_no": new_roll,
@@ -2020,7 +2066,11 @@ def compute_subject_summary(
           s_info = v_m
           break
 
-    has_d = bool(s_info.get("has_data", False)) if isinstance(s_info, dict) else False
+    has_d = (
+        bool(s_info.get("has_data", False))
+        if isinstance(s_info, dict)
+        else False
+    )
     pres_u = (
         float(s_info.get("present_units", 0.0) or 0.0)
         if isinstance(s_info, dict)
@@ -2032,14 +2082,22 @@ def compute_subject_summary(
         else 0.0
     )
     pct = (
-        round(max(0.0, min(100.0, float(s_info.get("attendance_pct", 0.0) or 0.0))), 1)
+        round(
+            max(
+                0.0,
+                min(100.0, float(s_info.get("attendance_pct", 0.0) or 0.0)),
+            ),
+            1,
+        )
         if (has_d and isinstance(s_info, dict))
         else 0.0
     )
 
     shortfall = round(max(0.0, cutoff - pct), 1) if has_d else 0.0
     is_def = has_d and (pct < cutoff)
-    rec_cls = estimate_recovery_classes(pres_u, tot_u, threshold) if is_def else 0
+    rec_cls = (
+        estimate_recovery_classes(pres_u, tot_u, threshold) if is_def else 0
+    )
 
     if not has_d:
       status = "Pending Upload"
@@ -3073,7 +3131,11 @@ def render_role_progress_portal(lookup_email: str, role: str) -> None:
       st.markdown(
           render_portal_ring_card_html(
               title_top=f"Overall ({rec['class_name']})",
-              pct=float(rec["attendance_pct"]) if rec["has_attendance"] else 0.0,
+              pct=(
+                  float(rec["attendance_pct"])
+                  if rec["has_attendance"]
+                  else 0.0
+              ),
               present_val=float(rec["present_units"]),
               total_val=float(rec["total_units"]),
               pill_label=rec["status"],
@@ -3223,7 +3285,6 @@ st.markdown(
         }
     }
 
-    /* Previous Teacher Workspace Animation */
     [data-testid="stVerticalBlockBorderWrapper"] {
         background: #ffffff;
         border-radius: 16px !important;
@@ -3438,7 +3499,6 @@ st.markdown(
         line-height: 1.58;
     }
 
-    /* Circular Ring Cards for Parent & Student Progress Portal */
     .portal-ring-card {
         background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
         border: 1px solid #e2e8f0;
@@ -3522,9 +3582,9 @@ if not st.session_state.logged_in:
 
   db_connected = bool(get_database_url())
   storage_badge = (
-      "Cloud Synced • Independent Teacher Workspaces"
+      "PostgreSQL Cloud Synced"
       if db_connected
-      else "Local Mode • Independent Teacher Workspaces"
+      else f"Local SQLite ({LOCAL_DB_PATH.name})"
   )
 
   if st.session_state.db_status_msg:
@@ -3558,7 +3618,7 @@ if not st.session_state.logged_in:
                 </div>
             </div>
             <div style="margin-top: 1.25rem; font-size: 0.8rem; color: #99f6e4;">
-                Status: {storage_badge} • Timezone: IST (Asia/Kolkata)
+                Storage: {storage_badge} • Timezone: IST (Asia/Kolkata)
             </div>
         </div>
         """,
@@ -4815,7 +4875,9 @@ elif st.session_state.current_view == "slot_6":
         )
 
         with st.container(border=True):
-          rc1, rc2, rc3 = st.columns([2.6, 1.0, 0.8], vertical_alignment="center")
+          rc1, rc2, rc3 = st.columns(
+              [2.6, 1.0, 0.8], vertical_alignment="center"
+          )
           with rc1:
             st.markdown(
                 f"**{r_item.get('title', 'Reminder')}** • `{r_status}`"
