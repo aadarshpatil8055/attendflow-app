@@ -112,7 +112,8 @@ SLOTS_CONFIG = [
         "title": "Subject Performance & Defaulters",
         "summary": (
             "Includes default Overall TUT/TH/PR entries and subject columns;"
-            " clicking a subject icon immediately shows its defaulters."
+            " clicking a subject icon immediately shows its defaulters and"
+            " supports direct subject sheet uploads."
         ),
         "points": [
             (
@@ -121,7 +122,7 @@ SLOTS_CONFIG = [
             ),
             (
                 "Clicking any subject icon immediately displays that subject's"
-                " defaulters and alert controls."
+                " defaulters and lets you upload a subject attendance file."
             ),
         ],
     },
@@ -2040,6 +2041,189 @@ def process_uploaded_attendance_files(
   return files_processed, students_updated, errors
 
 
+def process_subject_attendance_upload(
+    class_obj: dict,
+    subject_name: str,
+    uploaded_files: list,
+    source_column_mode: str = "Auto-detect / Last Column",
+) -> tuple[int, int, list[str]]:
+  clean_subj = normalize_subject_name(subject_name)
+  if not clean_subj:
+    return 0, 0, ["Please select a valid subject."]
+
+  files_processed = 0
+  students_updated = 0
+  errors: list[str] = []
+
+  students_list: list[dict] = class_obj.setdefault("students", [])
+  by_roll = {
+      str(s.get("roll_no", "")).strip().lower(): s
+      for s in students_list
+      if str(s.get("roll_no", "")).strip()
+  }
+  by_name = {
+      str(s.get("name", "")).strip().lower(): s
+      for s in students_list
+      if str(s.get("name", "")).strip()
+  }
+
+  class_subj_list: list[str] = class_obj.setdefault("subjects", [])
+  if clean_subj.lower() not in {x.lower() for x in class_subj_list}:
+    class_subj_list.append(clean_subj)
+
+  for f in uploaded_files or []:
+    fname = getattr(f, "name", "uploaded_file")
+    try:
+      sheet_names = (
+          pd.ExcelFile(f).sheet_names
+          if str(fname).lower().endswith(".xlsx")
+          else [None]
+      )
+      file_had_rows = False
+      for sh in sheet_names:
+        raw_df = (
+            pd.read_csv(f, header=None)
+            if str(fname).lower().endswith(".csv")
+            else pd.read_excel(f, sheet_name=sh, header=None)
+        )
+        hdr_idx = _find_attendance_header_row(raw_df)
+        if hdr_idx is None:
+          continue
+
+        headers_raw = [
+            str(raw_df.iloc[hdr_idx, c]).strip()
+            if pd.notna(raw_df.iloc[hdr_idx, c])
+            else ""
+            for c in range(len(raw_df.columns))
+        ]
+        non_empty_cols = [c for c, h in enumerate(headers_raw) if h != ""]
+        if not non_empty_cols:
+          continue
+
+        roll_col = None
+        name_col = None
+        for c in non_empty_cols:
+          hl = headers_raw[c].lower()
+          if roll_col is None and hl in {
+              "roll no",
+              "roll_no",
+              "roll",
+              "rollno",
+          }:
+            roll_col = c
+          if name_col is None and hl in {
+              "name",
+              "student name",
+              "student_name",
+          }:
+            name_col = c
+        if roll_col is None or name_col is None:
+          continue
+
+        chosen_col = None
+        if (
+            source_column_mode != "Auto-detect / Last Column"
+            and source_column_mode in headers_raw
+        ):
+          chosen_col = headers_raw.index(source_column_mode)
+        else:
+          for c in non_empty_cols:
+            if c in {roll_col, name_col}:
+              continue
+            h_norm = normalize_subject_name(headers_raw[c])
+            if h_norm and h_norm.lower() == clean_subj.lower():
+              chosen_col = c
+              break
+          if chosen_col is None:
+            chosen_col = non_empty_cols[-1]
+
+        sheet_rows_count = 0
+        for r_i in range(hdr_idx + 1, len(raw_df)):
+          roll_val = raw_df.iloc[r_i, roll_col]
+          name_val = raw_df.iloc[r_i, name_col]
+          roll_str = "" if pd.isna(roll_val) else str(roll_val).strip()
+          name_str = "" if pd.isna(name_val) else str(name_val).strip()
+          if roll_str.endswith(".0"):
+            roll_str = roll_str[:-2]
+          if not roll_str and not name_str:
+            continue
+          if name_str.lower() in {
+              "total",
+              "average",
+              "avg",
+              "class average",
+              "overall",
+          }:
+            continue
+
+          has_d, pres_u, tot_u, pct = parse_attendance_cell_value(
+              raw_df.iloc[r_i, chosen_col]
+          )
+          if not has_d:
+            continue
+
+          file_had_rows = True
+          sheet_rows_count += 1
+
+          r_key = roll_str.lower()
+          n_key = name_str.lower()
+          target_st = None
+          if r_key and r_key in by_roll:
+            target_st = by_roll[r_key]
+          elif n_key and n_key in by_name:
+            target_st = by_name[n_key]
+
+          if target_st is None:
+            new_roll = roll_str or str(len(students_list) + 101)
+            new_name = name_str or f"Student {new_roll}"
+            target_st = sanitize_student_record(
+                {
+                    "roll_no": new_roll,
+                    "name": new_name,
+                    "email": "",
+                    "parent_email": "",
+                    "phone": "",
+                    "present_units": 0.0,
+                    "total_units": 0.0,
+                    "attendance_pct": 0.0,
+                    "has_attendance": False,
+                    "subjects": {},
+                },
+                new_roll,
+            )
+            students_list.append(target_st)
+            if target_st["roll_no"].strip():
+              by_roll[target_st["roll_no"].strip().lower()] = target_st
+            if target_st["name"].strip():
+              by_name[target_st["name"].strip().lower()] = target_st
+
+          st_subj_map = target_st.setdefault("subjects", {})
+          st_subj_map[clean_subj] = {
+              "present_units": round(pres_u, 2),
+              "total_units": round(tot_u, 2),
+              "attendance_pct": round(pct, 1),
+              "has_data": True,
+          }
+          students_updated += 1
+
+        if sheet_rows_count == 0 and chosen_col is not None:
+          errors.append(
+              f"No valid attendance values found in column"
+              f" '{headers_raw[chosen_col]}' of '{fname}'."
+          )
+
+      if file_had_rows:
+        files_processed += 1
+      elif not errors:
+        errors.append(
+            f"Could not detect 'Roll No' and 'Name' header row in '{fname}'."
+        )
+    except Exception as exc:
+      errors.append(f"Error reading '{fname}': {exc}")
+
+  return files_processed, students_updated, errors
+
+
 def compute_subject_summary(
     students: list[dict], subject_name: str, threshold: int = 75
 ) -> pd.DataFrame:
@@ -2145,7 +2329,10 @@ def compute_student_summary(
     tot_u = float(s.get("total_units", 0.0) or 0.0) if has_pct else 0.0
     pct = (
         round(
-            max(0.0, min(100.0, float(s.get("attendance_pct", 0.0) or 0.0))),
+            max(
+                0.0,
+                min(100.0, float(s.get("attendance_pct", 0.0) or 0.0)),
+            ),
             1,
         )
         if has_pct
@@ -5056,6 +5243,64 @@ elif st.session_state.current_view == "slot_7":
           st.rerun()
         else:
           st.warning(msg_d)
+
+  with st.container(border=True):
+    st.subheader(
+        f"Upload Attendance Sheet for {cur_sel_subj} — {active_cls['name']}"
+    )
+    st.caption(
+        f"Upload a `.csv` or `.xlsx` sheet for **{cur_sel_subj}**. It matches"
+        f" the `{cur_sel_subj}` column if present, or uses the last column"
+        " / chosen column, and immediately updates defaulters below."
+    )
+    subj_upload_files = st.file_uploader(
+        f"Subject Sheet Upload ({cur_sel_subj})",
+        type=["csv", "xlsx"],
+        accept_multiple_files=True,
+        key=f"slot7_subj_file_uploader_{active_cls['id']}_{cur_sel_subj}",
+    )
+    col_pick_options = ["Auto-detect / Last Column"]
+    if subj_upload_files:
+      try:
+        first_f = subj_upload_files[0]
+        preview_df = load_spreadsheet_dataframe(first_f)
+        for c_name in preview_df.columns:
+          if c_name and c_name not in col_pick_options:
+            col_pick_options.append(c_name)
+      except Exception:
+        pass
+
+    chosen_subj_col = st.selectbox(
+        "Attendance Value Column in Uploaded Sheet",
+        options=col_pick_options,
+        key=f"slot7_subj_col_select_{active_cls['id']}_{cur_sel_subj}",
+    )
+
+    if st.button(
+        f"Upload & Refresh {cur_sel_subj} Defaulters"
+        f" ({len(subj_upload_files or [])} File(s))",
+        type="primary",
+        key=f"slot7_upload_subj_btn_{active_cls['id']}_{cur_sel_subj}",
+        disabled=(not subj_upload_files),
+        use_container_width=True,
+    ):
+      f_ok, st_ok, up_errs = process_subject_attendance_upload(
+          class_obj=active_cls,
+          subject_name=cur_sel_subj,
+          uploaded_files=list(subj_upload_files or []),
+          source_column_mode=chosen_subj_col,
+      )
+      for err_m in up_errs:
+        st.warning(err_m)
+      if st_ok > 0:
+        save_persistent_data()
+        st.session_state.last_banner_msg = (
+            f"[{active_cls['name']}] Updated {cur_sel_subj} attendance for"
+            f" {st_ok} student record(s) across {f_ok} file(s)."
+        )
+        st.rerun()
+      elif not up_errs:
+        st.warning("No valid student attendance rows found in uploaded file(s).")
 
   subj_summary_df = compute_subject_summary(
       class_students, cur_sel_subj, threshold=class_threshold
