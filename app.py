@@ -28,6 +28,29 @@ STATE_FILE = Path("teacher_portal_data.json")
 LOCAL_KEY_FILE = Path(".attendflow_fernet.key")
 IST_TZ = ZoneInfo("Asia/Kolkata")
 
+DEFAULT_OVERALL_BREAKDOWN_COLS = [
+    "Overall TUT Att.",
+    "Overall TH Att.",
+    "Overall PR Att.",
+]
+
+META_HEADER_TOKENS = {
+    "sr no",
+    "sr. no",
+    "roll no",
+    "roll_no",
+    "roll",
+    "name",
+    "student name",
+    "student_name",
+    "email",
+    "student email",
+    "parent_email",
+    "parent email",
+    "phone",
+    "mobile",
+}
+
 
 def ist_now() -> datetime:
   return datetime.now(IST_TZ)
@@ -104,8 +127,22 @@ DEFAULT_SUBJECT_PARENT_ALERT_BODY = (
 )
 
 DEFAULT_SUBJECTS_BY_CLASS = {
-    "class_1": ["Math", "Science", "English"],
-    "class_2": ["Physics", "Chemistry", "Calculus"],
+    "class_1": [
+        "Overall TUT Att.",
+        "Overall TH Att.",
+        "Overall PR Att.",
+        "Math",
+        "Science",
+        "English",
+    ],
+    "class_2": [
+        "Overall TUT Att.",
+        "Overall TH Att.",
+        "Overall PR Att.",
+        "Physics",
+        "Chemistry",
+        "Calculus",
+    ],
 }
 
 DEFAULT_STUDENTS_CLASS_1 = [
@@ -255,15 +292,15 @@ SLOTS_CONFIG = [
         "tag": "ATTENDANCE ALERTS",
         "title": "Send Attendance Alert",
         "summary": (
-            "Drop marked attendance files in boxes to auto-calculate overall"
-            " % and send separate low-attendance alerts to Students ('Dear"
-            " {name}') and Parents ('Dear Parent of {name}') via Email (plus"
-            " optional Twilio SMS / WhatsApp)."
+            "Upload attendance sheets (.xlsx / .csv) where the last column is"
+            " Overall Attendance for Slot 01 alerts, and send separate"
+            " low-attendance alerts to Students ('Dear {name}') and Parents"
+            " ('Dear Parent of {name}')."
         ),
         "points": [
             (
-                "Upload one or more marked attendance files (.csv / .xlsx)"
-                " with P/A, present_days/total_days, or attendance %."
+                "Reads the last column as Overall Attendance for Slot 01 alerts"
+                " while routing subjects and TUT/TH/PR to the Subject slot."
             ),
             (
                 "Automatically sends separate low-attendance emails to Student"
@@ -339,23 +376,22 @@ SLOTS_CONFIG = [
         "tag": "SUBJECT PERFORMANCE & DEFAULTERS",
         "title": "Subject Performance & Defaulters",
         "summary": (
-            "Manage per-class subjects, upload subject attendance files using"
-            " the same attendance calculation rules, click any subject circle"
-            " icon to view defaulters, and send subject defaulter alerts."
+            "Includes default Overall TUT Att., Overall TH Att., and Overall"
+            " PR Att. alongside all subject columns; click any circular ring"
+            " card to inspect defaulters and send subject alerts."
         ),
         "points": [
             (
-                "Add or delete subjects directly for the selected class,"
-                " switch classes effortlessly, and upload subject attendance"
-                " files (.csv / .xlsx)."
+                "Pre-includes default Overall TUT Att., Overall TH Att., and"
+                " Overall PR Att. in every class plus all subject columns from"
+                " uploaded sheets."
             ),
             (
-                "Calculates subject attendance % using the same P/A,"
-                " present_days/total_days, or percentage logic as overall"
-                " attendance, and supports Clear % for the active subject."
+                "Parses cells like '9/11 (82%)' or percentages/units and"
+                " supports Clear % for the active subject."
             ),
             (
-                "Click any subject circle icon to inspect subject-specific"
+                "Click any subject ring card to inspect subject-specific"
                 " defaulters, export CSV, or email subject defaulters directly."
             ),
         ],
@@ -415,13 +451,14 @@ SLOTS_CONFIG = [
         "tag": "SHORTFALL ANALYTICS",
         "title": "Defaulter List",
         "summary": (
-            "Inspect students below the class attendance limit, see recovery"
-            " classes needed, and export or email defaulters & parents."
+            "Inspect students below the class overall attendance limit, see"
+            " recovery classes needed, and export or email defaulters &"
+            " parents."
         ),
         "points": [
             (
-                "Lists students strictly below the active class's attendance"
-                " cutoff %."
+                "Lists students strictly below the active class's overall"
+                " attendance cutoff %."
             ),
             (
                 "Shows shortfall % and estimated consecutive present classes"
@@ -767,7 +804,6 @@ def sanitize_student_record(student: dict, fallback_roll: str) -> dict:
   roll = str(student.get("roll_no", fallback_roll)).strip() or fallback_roll
   name = str(student.get("name", "Student")).strip()
   email = str(student.get("email", "")).strip()
-  # Keep parent_email strictly separate from student email so Student Login and Parent Login do not overlap.
   parent_email = str(student.get("parent_email", "")).strip()
   raw_phone = str(student.get("phone", "") or "").strip()
   phone = normalize_phone_e164(raw_phone) if raw_phone else ""
@@ -822,6 +858,11 @@ def make_default_class(
       else []
   )
   subj_list: list[str] = []
+  for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
+    norm_d = normalize_subject_name(def_col)
+    if norm_d and norm_d.lower() not in {x.lower() for x in subj_list}:
+      subj_list.append(norm_d)
+
   for item in subjects or DEFAULT_SUBJECTS_BY_CLASS.get(
       class_id, ["Mathematics", "Science", "English"]
   ):
@@ -872,6 +913,11 @@ def normalize_classes(raw_classes) -> tuple[dict[str, dict], str]:
       ]
 
       subj_list: list[str] = []
+      for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
+        norm_d = normalize_subject_name(def_col)
+        if norm_d and norm_d.lower() not in {x.lower() for x in subj_list}:
+          subj_list.append(norm_d)
+
       raw_subjs = cdata.get("subjects")
       if isinstance(raw_subjs, list):
         for s_item in raw_subjs:
@@ -1241,7 +1287,6 @@ def find_student_progress_by_role_email(email_query: str, role: str) -> list[dic
           if s_mail != target_email:
             continue
         else:
-          # Parent Login strictly matches assigned parent_email and will not show records if only student email matches.
           if not p_mail or p_mail != target_email:
             continue
           if s_mail and p_mail == s_mail:
@@ -1435,6 +1480,325 @@ def render_message_text(
   for k, v in values.items():
     out = out.replace(f"{{{k}}}", v)
   return out
+
+
+# ==========================================
+# TEACHER EXCEL FORMAT PARSER & RING CARDS
+# ==========================================
+def _find_attendance_header_row(df_raw: pd.DataFrame) -> int:
+  for r_idx in range(min(25, len(df_raw))):
+    row_vals = [
+        str(v).strip().lower() for v in df_raw.iloc[r_idx].tolist() if pd.notna(v)
+    ]
+    if any(k in row_vals for k in ("roll no", "roll_no", "roll")) and any(
+        k in row_vals for k in ("name", "student name", "student_name")
+    ):
+      return r_idx
+  return 0
+
+
+def parse_attendance_cell_value(val) -> dict:
+  """Parses cells like '9/11 (82%)', '100%', '84.31%', '0/0 (0%)', 'P', or numeric values."""
+  if val is None or pd.isna(val):
+    return {"has_value": False, "present": 0.0, "total": 0.0, "pct": 0.0}
+
+  if isinstance(val, (int, float)):
+    num = float(val)
+    if math.isnan(num):
+      return {"has_value": False, "present": 0.0, "total": 0.0, "pct": 0.0}
+    pct = round(max(0.0, min(100.0, num)), 1)
+    return {"has_value": True, "present": pct, "total": 100.0, "pct": pct}
+
+  raw = str(val).strip()
+  if not raw:
+    return {"has_value": False, "present": 0.0, "total": 0.0, "pct": 0.0}
+
+  low = raw.lower()
+  if low in {"p", "present", "yes", "y", "true"}:
+    return {"has_value": True, "present": 1.0, "total": 1.0, "pct": 100.0}
+  if low in {"a", "absent", "no", "n", "false"}:
+    return {"has_value": True, "present": 0.0, "total": 1.0, "pct": 0.0}
+
+  frac_match = re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", raw)
+  if frac_match:
+    p_val = float(frac_match.group(1))
+    t_val = float(frac_match.group(2))
+    if t_val <= 0:
+      return {"has_value": False, "present": 0.0, "total": 0.0, "pct": 0.0}
+    pct_match = re.search(r"\((\d+(?:\.\d+)?)\s*%\)", raw)
+    if pct_match:
+      pct = round(max(0.0, min(100.0, float(pct_match.group(1)))), 1)
+    else:
+      pct = round(max(0.0, min(100.0, (p_val / t_val) * 100.0)), 1)
+    return {
+        "has_value": True,
+        "present": round(p_val, 1),
+        "total": round(t_val, 1),
+        "pct": pct,
+    }
+
+  cleaned_num = raw.rstrip("%").strip()
+  try:
+    pct = round(max(0.0, min(100.0, float(cleaned_num))), 1)
+    return {"has_value": True, "present": pct, "total": 100.0, "pct": pct}
+  except ValueError:
+    return {"has_value": False, "present": 0.0, "total": 0.0, "pct": 0.0}
+
+
+def import_teacher_attendance_dataframe(
+    active_cls: dict,
+    df_raw: pd.DataFrame,
+    forced_subject_name: str | None = None,
+) -> int:
+  """Teacher sheet layout:
+    - Last column -> Overall Total attendance (for Slot 01 Send Attendance Alert)
+    - 3 columns before last -> Overall TUT Att., Overall TH Att., Overall PR Att. (in Subject slot)
+    - Remaining columns -> Subjects (in Subject slot)
+    If forced_subject_name is provided (single-subject upload in Slot 04), also stores under that subject.
+    """
+  if df_raw is None or df_raw.empty:
+    return 0
+
+  hdr_idx = _find_attendance_header_row(df_raw)
+  headers = [
+      str(c).strip() if pd.notna(c) and str(c).strip() else f"Col_{i}"
+      for i, c in enumerate(df_raw.iloc[hdr_idx].tolist())
+  ]
+  data_df = df_raw.iloc[hdr_idx + 1 :].copy()
+  data_df.columns = headers
+  data_df = data_df.dropna(how="all")
+
+  valid_col_indices = [
+      i
+      for i, h in enumerate(headers)
+      if not h.startswith("Col_") or data_df.iloc[:, i].notna().any()
+  ]
+  if len(valid_col_indices) < 5:
+    return 0
+
+  trimmed_cols = [headers[i] for i in valid_col_indices]
+  work_df = data_df.iloc[:, valid_col_indices].copy()
+  work_df.columns = trimmed_cols
+  lower_cols = [c.lower() for c in trimmed_cols]
+
+  subj_list = active_cls.setdefault("subjects", [])
+  for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
+    norm_def = normalize_subject_name(def_col)
+    if norm_def and norm_def.lower() not in {
+        str(x).strip().lower() for x in subj_list
+    }:
+      subj_list.append(norm_def)
+
+  clean_forced = (
+      normalize_subject_name(forced_subject_name) if forced_subject_name else ""
+  )
+  if clean_forced and clean_forced.lower() not in {
+      str(x).strip().lower() for x in subj_list
+  }:
+    subj_list.append(clean_forced)
+
+  overall_total_col = trimmed_cols[-1]
+  pr_col = trimmed_cols[-2]
+  th_col = trimmed_cols[-3]
+  tut_col = trimmed_cols[-4]
+  reserved_pos = {
+      len(trimmed_cols) - 1,
+      len(trimmed_cols) - 2,
+      len(trimmed_cols) - 3,
+      len(trimmed_cols) - 4,
+  }
+
+  subject_cols = []
+  for pos, col_name in enumerate(trimmed_cols):
+    if pos in reserved_pos or lower_cols[pos] in META_HEADER_TOKENS:
+      continue
+    clean_s = normalize_subject_name(col_name)
+    if clean_s:
+      subject_cols.append((col_name, clean_s))
+      if clean_s.lower() not in {str(x).strip().lower() for x in subj_list}:
+        subj_list.append(clean_s)
+
+  cur_students = active_cls.setdefault("students", [])
+  by_roll = {
+      str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
+  }
+  by_name = {
+      str(s.get("name", "")).strip().lower(): s
+      for s in cur_students
+      if str(s.get("name", "")).strip()
+  }
+
+  updated_students = 0
+  for idx, row in work_df.iterrows():
+    roll_val = ""
+    for rk in ("roll no", "roll_no", "roll"):
+      if rk in lower_cols:
+        v = row.iloc[lower_cols.index(rk)]
+        if pd.notna(v) and str(v).strip():
+          roll_val = str(v).strip()
+          break
+
+    name_val = ""
+    for nk in ("name", "student name", "student_name"):
+      if nk in lower_cols:
+        v = row.iloc[lower_cols.index(nk)]
+        if pd.notna(v) and str(v).strip():
+          name_val = str(v).strip()
+          break
+
+    if not roll_val and not name_val:
+      continue
+
+    target = (by_roll.get(roll_val.lower()) if roll_val else None) or (
+        by_name.get(name_val.lower()) if name_val else None
+    )
+    if target is None:
+      fallback_roll = roll_val or str(idx + 101)
+      target = {
+          "roll_no": fallback_roll,
+          "name": name_val or f"Student {fallback_roll}",
+          "email": "",
+          "parent_email": "",
+          "phone": "",
+          "present_units": 0.0,
+          "total_units": 0.0,
+          "attendance_pct": 0.0,
+          "has_attendance": False,
+          "subjects": {},
+      }
+      cur_students.append(target)
+      by_roll[fallback_roll.lower()] = target
+      if name_val:
+        by_name[name_val.lower()] = target
+
+    s_map = target.setdefault("subjects", {})
+
+    # 1) Default 3 overall breakdown entries in Subject slot
+    for src_col, label_name in [
+        (tut_col, "Overall TUT Att."),
+        (th_col, "Overall TH Att."),
+        (pr_col, "Overall PR Att."),
+    ]:
+      parsed = parse_attendance_cell_value(row.get(src_col))
+      if parsed["has_value"] and parsed["total"] > 0:
+        s_map[label_name] = {
+            "present_units": parsed["present"],
+            "total_units": parsed["total"],
+            "attendance_pct": parsed["pct"],
+            "has_attendance": True,
+        }
+
+    # 2) All remaining subject columns in Subject slot
+    for raw_sc, clean_sc in subject_cols:
+      parsed = parse_attendance_cell_value(row.get(raw_sc))
+      if parsed["has_value"] and parsed["total"] > 0:
+        s_map[clean_sc] = {
+            "present_units": parsed["present"],
+            "total_units": parsed["total"],
+            "attendance_pct": parsed["pct"],
+            "has_attendance": True,
+        }
+
+    # 3) Last column -> Overall Total for Slot 01 (Send Attendance Alert)
+    tot_parsed = parse_attendance_cell_value(row.get(overall_total_col))
+    if tot_parsed["has_value"] and tot_parsed["total"] > 0:
+      target["present_units"] = tot_parsed["present"]
+      target["total_units"] = tot_parsed["total"]
+      target["attendance_pct"] = tot_parsed["pct"]
+      target["has_attendance"] = True
+      if clean_forced:
+        s_map[clean_forced] = {
+            "present_units": tot_parsed["present"],
+            "total_units": tot_parsed["total"],
+            "attendance_pct": tot_parsed["pct"],
+            "has_attendance": True,
+        }
+      updated_students += 1
+
+  return updated_students
+
+
+def process_uploaded_attendance_files(
+    active_cls: dict,
+    file_objects: list,
+    forced_subject_name: str | None = None,
+) -> tuple[int, int, list[str]]:
+  files_processed = 0
+  total_updated = 0
+  errors: list[str] = []
+
+  for f_obj in file_objects:
+    if f_obj is None:
+      continue
+    try:
+      fname = (getattr(f_obj, "name", "") or "").lower()
+      if fname.endswith(".xlsx"):
+        xl = pd.ExcelFile(f_obj)
+        dfs = [
+            pd.read_excel(f_obj, sheet_name=sh, header=None)
+            for sh in xl.sheet_names
+        ]
+      else:
+        dfs = [pd.read_csv(f_obj, header=None)]
+
+      sheet_updated = 0
+      for df in dfs:
+        sheet_updated += import_teacher_attendance_dataframe(
+            active_cls, df, forced_subject_name=forced_subject_name
+        )
+
+      if sheet_updated > 0:
+        files_processed += 1
+        total_updated += sheet_updated
+      else:
+        errors.append(
+            f"Could not parse attendance rows in '{getattr(f_obj, 'name', 'file')}'. Ensure Roll No/Name, subjects, 3 overall breakdown columns (TUT/TH/PR), and final Overall Attendance column are present."
+        )
+    except Exception as exc:
+      errors.append(f"Error reading '{getattr(f_obj, 'name', 'file')}': {exc}")
+
+  return files_processed, total_updated, errors
+
+
+def render_ring_attendance_card_html(
+    title_top: str,
+    pct: float,
+    present_val: float,
+    total_val: float,
+    badge_label: str,
+    threshold: int = 75,
+) -> str:
+  radius = 30
+  circumference = 2 * math.pi * radius
+  clamped_pct = max(0.0, min(100.0, float(pct)))
+  dash_offset = circumference * (1.0 - clamped_pct / 100.0)
+  ring_color = "#059669" if clamped_pct >= threshold else "#2563eb"
+  if total_val <= 0 and clamped_pct == 0:
+    ring_color = "#cbd5e1"
+  frac_text = (
+      f"{int(present_val) if float(present_val).is_integer() else present_val}"
+      f" / {int(total_val) if float(total_val).is_integer() else total_val}"
+      if total_val > 0
+      else "/ 0"
+  )
+  return f"""
+    <div class="ring-att-card">
+        <div class="ring-att-top">{title_top}</div>
+        <div class="ring-att-body">
+            <svg class="ring-svg" viewBox="0 0 76 76">
+                <circle cx="38" cy="38" r="{radius}" fill="none" stroke="#e2e8f0" stroke-width="6" />
+                <circle class="ring-progress" cx="38" cy="38" r="{radius}" fill="none"
+                        stroke="{ring_color}" stroke-width="6" stroke-linecap="round"
+                        stroke-dasharray="{circumference:.2f}"
+                        stroke-dashoffset="{dash_offset:.2f}"
+                        transform="rotate(-90 38 38)" />
+            </svg>
+            <div class="ring-pct-center" style="color: {ring_color};">{clamped_pct:.1f}%</div>
+            <div class="ring-att-pill">{badge_label}</div>
+        </div>
+        <div class="ring-att-frac">{frac_text}</div>
+    </div>
+    """
 
 
 def execute_reminder_dispatch(
@@ -1717,338 +2081,6 @@ def load_spreadsheet_dataframe(file_obj, sheet_name=None) -> pd.DataFrame:
   return df
 
 
-def parse_marked_attendance_rows(df: pd.DataFrame) -> list[dict]:
-  df = df.copy()
-  df.columns = [str(col).strip().lower() for col in df.columns]
-
-  meta_cols = {
-      "roll_no",
-      "roll",
-      "roll no",
-      "name",
-      "student_name",
-      "email",
-      "student_email",
-      "parent_email",
-      "phone",
-      "mobile",
-      "attendance",
-      "attendance_pct",
-      "percentage",
-      "present_days",
-      "days_present",
-      "total_days",
-      "total_classes",
-  }
-  marked_cols = [c for c in df.columns if c not in meta_cols]
-
-  parsed: list[dict] = []
-  for idx, row in df.iterrows():
-    roll = ""
-    for rk in ("roll_no", "roll", "roll no"):
-      if rk in df.columns and not pd.isna(row.get(rk)):
-        roll = str(row[rk]).strip()
-        break
-
-    name = ""
-    for nk in ("name", "student_name"):
-      if nk in df.columns and not pd.isna(row.get(nk)):
-        name = str(row[nk]).strip()
-        break
-
-    email = ""
-    for ek in ("email", "student_email"):
-      if ek in df.columns and not pd.isna(row.get(ek)):
-        email = str(row[ek]).strip()
-        break
-
-    parent_email = ""
-    if "parent_email" in df.columns and not pd.isna(row.get("parent_email")):
-      parent_email = str(row["parent_email"]).strip()
-
-    present_u = 0.0
-    total_u = 0.0
-
-    p_col = next(
-        (c for c in ("present_days", "days_present") if c in df.columns), None
-    )
-    t_col = next(
-        (c for c in ("total_days", "total_classes") if c in df.columns), None
-    )
-    if (
-        p_col
-        and t_col
-        and not pd.isna(row.get(p_col))
-        and not pd.isna(row.get(t_col))
-    ):
-      try:
-        pv = float(row[p_col])
-        tv = float(row[t_col])
-        if tv > 0:
-          present_u = max(0.0, pv)
-          total_u = tv
-      except (ValueError, TypeError):
-        pass
-
-    if total_u == 0 and marked_cols:
-      for mc in marked_cols:
-        val = row.get(mc)
-        if pd.isna(val):
-          continue
-        s_val = str(val).strip().lower()
-        if s_val in {"p", "present", "1", "1.0", "yes", "y", "true"}:
-          present_u += 1.0
-          total_u += 1.0
-        elif s_val in {"a", "absent", "0", "0.0", "no", "n", "false"}:
-          total_u += 1.0
-
-    if total_u == 0:
-      for pc in ("attendance", "attendance_pct", "percentage"):
-        if pc in df.columns and not pd.isna(row.get(pc)):
-          try:
-            pct_v = round(max(0.0, min(100.0, float(row[pc]))), 1)
-            present_u = pct_v
-            total_u = 100.0
-          except (ValueError, TypeError):
-            pass
-          break
-
-    if total_u > 0 and (roll or name or email or parent_email):
-      parsed.append({
-          "roll_no": roll or str(idx + 101),
-          "name": name,
-          "email": email,
-          "parent_email": parent_email,
-          "present_units": present_u,
-          "total_units": total_u,
-      })
-
-  return parsed
-
-
-def _resolve_or_create_student(
-    cur_students: list[dict],
-    by_roll: dict[str, dict],
-    by_email: dict[str, dict],
-    by_parent: dict[str, dict],
-    by_name: dict[str, dict],
-    row_data: dict,
-) -> dict:
-  r_key = str(row_data.get("roll_no", "")).strip().lower()
-  e_key = str(row_data.get("email", "")).strip().lower()
-  p_key = str(row_data.get("parent_email", "")).strip().lower()
-  n_key = str(row_data.get("name", "")).strip().lower()
-
-  target = (
-      by_roll.get(r_key)
-      or by_email.get(e_key)
-      or by_parent.get(p_key)
-      or by_name.get(n_key)
-  )
-  if target is None:
-    new_r = str(row_data.get("roll_no") or (len(cur_students) + 101)).strip()
-    p_mail = str(row_data.get("parent_email") or "").strip()
-    target = {
-        "roll_no": new_r,
-        "name": str(row_data.get("name") or f"Student {new_r}").strip(),
-        "email": str(row_data.get("email") or "").strip(),
-        "parent_email": p_mail,
-        "phone": "",
-        "present_units": 0.0,
-        "total_units": 0.0,
-        "attendance_pct": 0.0,
-        "has_attendance": False,
-        "subjects": {},
-    }
-    cur_students.append(target)
-    by_roll[new_r.lower()] = target
-    if target["email"]:
-      by_email[target["email"].lower()] = target
-    if target["parent_email"]:
-      by_parent[target["parent_email"].lower()] = target
-    if target["name"]:
-      by_name[target["name"].lower()] = target
-  elif not isinstance(target.get("subjects"), dict):
-    target["subjects"] = {}
-
-  return target
-
-
-def calculate_overall_from_files(
-    active_cls: dict, file_objects: list
-) -> tuple[int, int, list[str]]:
-  cur_students = active_cls.setdefault("students", [])
-  by_roll = {
-      str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
-  }
-  by_email = {
-      str(s.get("email", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("email", "")).strip()
-  }
-  by_parent = {
-      str(s.get("parent_email", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("parent_email", "")).strip()
-  }
-  by_name = {
-      str(s.get("name", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("name", "")).strip()
-  }
-
-  totals_map: dict[int, dict] = {}
-  errors: list[str] = []
-  files_processed = 0
-
-  for f_obj in file_objects:
-    if f_obj is None:
-      continue
-    try:
-      fname = (getattr(f_obj, "name", "") or "").lower()
-      if fname.endswith(".xlsx"):
-        xl = pd.ExcelFile(f_obj)
-        dfs = [pd.read_excel(f_obj, sheet_name=sh) for sh in xl.sheet_names]
-      else:
-        dfs = [pd.read_csv(f_obj)]
-
-      file_had_rows = False
-      for df in dfs:
-        rows = parse_marked_attendance_rows(df)
-        for r in rows:
-          file_had_rows = True
-          target = _resolve_or_create_student(
-              cur_students, by_roll, by_email, by_parent, by_name, r
-          )
-          obj_id = id(target)
-          if obj_id not in totals_map:
-            totals_map[obj_id] = {
-                "student": target,
-                "present": 0.0,
-                "total": 0.0,
-            }
-          totals_map[obj_id]["present"] += float(r["present_units"])
-          totals_map[obj_id]["total"] += float(r["total_units"])
-
-      if file_had_rows:
-        files_processed += 1
-      else:
-        errors.append(
-            f"Could not find attendance columns (P/A, Present/Absent,"
-            f" present_days/total_days, or attendance) in '{getattr(f_obj, 'name', 'file')}'."
-        )
-    except Exception as exc:
-      errors.append(f"Error reading '{getattr(f_obj, 'name', 'file')}': {exc}")
-
-  updated_students = 0
-  for entry in totals_map.values():
-    st_obj = entry["student"]
-    pres = entry["present"]
-    tot = entry["total"]
-    if tot > 0:
-      overall_pct = round(max(0.0, min(100.0, (pres / tot) * 100.0)), 1)
-      st_obj["present_units"] = round(pres, 1)
-      st_obj["total_units"] = round(tot, 1)
-      st_obj["attendance_pct"] = overall_pct
-      st_obj["has_attendance"] = True
-      updated_students += 1
-
-  return files_processed, updated_students, errors
-
-
-def calculate_subject_attendance_from_files(
-    active_cls: dict, subject_name: str, file_objects: list
-) -> tuple[int, int, list[str]]:
-  clean_subj = normalize_subject_name(subject_name)
-  if not clean_subj:
-    return 0, 0, ["Please choose or enter a valid subject name first."]
-
-  subj_list = active_cls.setdefault("subjects", [])
-  if clean_subj.lower() not in {str(x).strip().lower() for x in subj_list}:
-    subj_list.append(clean_subj)
-
-  cur_students = active_cls.setdefault("students", [])
-  by_roll = {
-      str(s.get("roll_no", "")).strip().lower(): s for s in cur_students
-  }
-  by_email = {
-      str(s.get("email", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("email", "")).strip()
-  }
-  by_parent = {
-      str(s.get("parent_email", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("parent_email", "")).strip()
-  }
-  by_name = {
-      str(s.get("name", "")).strip().lower(): s
-      for s in cur_students
-      if str(s.get("name", "")).strip()
-  }
-
-  totals_map: dict[int, dict] = {}
-  errors: list[str] = []
-  files_processed = 0
-
-  for f_obj in file_objects:
-    if f_obj is None:
-      continue
-    try:
-      fname = (getattr(f_obj, "name", "") or "").lower()
-      if fname.endswith(".xlsx"):
-        xl = pd.ExcelFile(f_obj)
-        dfs = [pd.read_excel(f_obj, sheet_name=sh) for sh in xl.sheet_names]
-      else:
-        dfs = [pd.read_csv(f_obj)]
-
-      file_had_rows = False
-      for df in dfs:
-        rows = parse_marked_attendance_rows(df)
-        for r in rows:
-          file_had_rows = True
-          target = _resolve_or_create_student(
-              cur_students, by_roll, by_email, by_parent, by_name, r
-          )
-          obj_id = id(target)
-          if obj_id not in totals_map:
-            totals_map[obj_id] = {
-                "student": target,
-                "present": 0.0,
-                "total": 0.0,
-            }
-          totals_map[obj_id]["present"] += float(r["present_units"])
-          totals_map[obj_id]["total"] += float(r["total_units"])
-
-      if file_had_rows:
-        files_processed += 1
-      else:
-        errors.append(
-            f"Could not find attendance columns (P/A, Present/Absent,"
-            f" present_days/total_days, or attendance) in '{getattr(f_obj, 'name', 'file')}'."
-        )
-    except Exception as exc:
-      errors.append(f"Error reading '{getattr(f_obj, 'name', 'file')}': {exc}")
-
-  updated_students = 0
-  for entry in totals_map.values():
-    st_obj = entry["student"]
-    pres = entry["present"]
-    tot = entry["total"]
-    if tot > 0:
-      subj_pct = round(max(0.0, min(100.0, (pres / tot) * 100.0)), 1)
-      s_records = st_obj.setdefault("subjects", {})
-      s_records[clean_subj] = {
-          "present_units": round(pres, 1),
-          "total_units": round(tot, 1),
-          "attendance_pct": subj_pct,
-          "has_attendance": True,
-      }
-      updated_students += 1
-
-  return files_processed, updated_students, errors
-
-
 def add_subject_to_class(
     class_obj: dict, raw_subject_name: str
 ) -> tuple[bool, str]:
@@ -2220,7 +2252,7 @@ def init_state() -> None:
   if "active_class_id" not in st.session_state:
     st.session_state.active_class_id = "class_1"
   if "slot7_selected_subject" not in st.session_state:
-    st.session_state.slot7_selected_subject = ""
+    st.session_state.slot7_selected_subject = "Overall TUT Att."
   if "slot7_include_parent_alert" not in st.session_state:
     st.session_state.slot7_include_parent_alert = True
   if "auto_send_on_upload" not in st.session_state:
@@ -2342,6 +2374,8 @@ def compute_student_summary(students: list, threshold: int) -> pd.DataFrame:
         "email": email,
         "parent_email": parent_email,
         "phone": phone,
+        "present_units": round(pres_u, 1),
+        "total_units": round(tot_u, 1),
         "attendance": pct,
         "shortfall": shortfall,
         "recovery_classes": recovery_cls,
@@ -3111,7 +3145,8 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
               clean_n,
               threshold=int(new_cls_limit),
               students=[],
-              subjects=["Mathematics", "Science", "English"],
+              subjects=list(DEFAULT_OVERALL_BREAKDOWN_COLS)
+              + ["Mathematics", "Science", "English"],
           )
           set_active_class_id(new_id, persist=True)
           st.rerun()
@@ -3164,7 +3199,9 @@ def render_class_bar(active_cls: dict, key_prefix: str) -> None:
 
 def render_role_progress_portal(lookup_email: str, role: str) -> None:
   clean_email = str(lookup_email or "").strip().lower()
-  clean_role = "student" if str(role or "").strip().lower() == "student" else "parent"
+  clean_role = (
+      "student" if str(role or "").strip().lower() == "student" else "parent"
+  )
   role_label = "Student" if clean_role == "student" else "Parent"
   matches = find_student_progress_by_role_email(clean_email, clean_role)
 
@@ -3289,17 +3326,24 @@ def render_role_progress_portal(lookup_email: str, role: str) -> None:
     else:
       marked_subjs = [r for r in subj_rows if r.get("Has Data")]
       if marked_subjs:
-        sc_cols = st.columns(min(4, len(marked_subjs)))
-        for i, s_item in enumerate(marked_subjs[:4]):
-          sc_cols[i].metric(
-              f"{s_item['Subject']} %",
-              f"{s_item['Attendance %']:.1f}%",
-              delta=s_item["Status"],
-              delta_color=(
-                  "inverse" if s_item["Status"] == "Defaulter" else "normal"
-              ),
-          )
+        cols_cnt = min(4, len(marked_subjs))
+        for start_i in range(0, len(marked_subjs), cols_cnt):
+          chunk = marked_subjs[start_i : start_i + cols_cnt]
+          sc_cols = st.columns(cols_cnt)
+          for i, s_item in enumerate(chunk):
+            sc_cols[i].markdown(
+                render_ring_attendance_card_html(
+                    title_top=s_item["Subject"],
+                    pct=float(s_item["Attendance %"]),
+                    present_val=float(s_item["Present"]),
+                    total_val=float(s_item["Total"]),
+                    badge_label=s_item["Status"],
+                    threshold=int(rec["threshold"]),
+                ),
+                unsafe_allow_html=True,
+            )
 
+      st.write("")
       subj_df = pd.DataFrame(subj_rows)[
           [
               "Subject",
@@ -3334,7 +3378,7 @@ def render_role_progress_portal(lookup_email: str, role: str) -> None:
 
 
 # ==========================================
-# PAGE CONFIG & EXECUTIVE EDITORIAL STYLING
+# PAGE CONFIG & EXECUTIVE EDITORIAL STYLING + ANIMATIONS
 # ==========================================
 st.set_page_config(
     page_title="AttendFlow • Class Teacher Studio",
@@ -3374,18 +3418,41 @@ st.markdown(
         max-width: 1200px;
     }
 
+    @keyframes fadeSlideUp {
+        from {
+            opacity: 0;
+            transform: translateY(10px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    @keyframes cardPopIn {
+        0% {
+            opacity: 0;
+            transform: translateY(10px) scale(0.98);
+        }
+        100% {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+    }
+
     [data-testid="stVerticalBlockBorderWrapper"] {
         background: #ffffff;
         border-radius: 16px !important;
         border: 1px solid #e2e8f0 !important;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 24px -18px rgba(15, 23, 42, 0.16);
+        animation: fadeSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     .stButton > button,
     .stFormSubmitButton > button {
         border-radius: 10px !important;
         font-weight: 600 !important;
-        transition: all 0.16s ease;
+        transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .stButton > button[kind="primary"],
@@ -3409,6 +3476,7 @@ st.markdown(
         color: #ffffff;
         box-shadow: 0 24px 48px -22px rgba(15, 23, 42, 0.55);
         height: 100%;
+        animation: fadeSlideUp 0.35s ease both;
     }
     .login-pill {
         display: inline-block;
@@ -3448,6 +3516,11 @@ st.markdown(
         padding: 0.78rem 0.98rem;
         font-size: 0.86rem;
         color: #f1f5f9;
+        transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .login-feature-item:hover {
+        transform: translateX(3px);
+        background: rgba(255, 255, 255, 0.12);
     }
     .login-feature-item strong {
         color: #ffffff;
@@ -3464,6 +3537,7 @@ st.markdown(
         color: #ffffff;
         margin-bottom: 1.15rem;
         box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.55);
+        animation: fadeSlideUp 0.3s ease both;
     }
     .studio-banner-row {
         display: flex;
@@ -3523,6 +3597,10 @@ st.markdown(
         font-weight: 800;
         line-height: 1.12;
         box-shadow: 0 6px 14px -6px rgba(15, 118, 110, 0.35);
+        transition: transform 0.22s ease;
+    }
+    .module-row-compact:hover .module-circle-icon {
+        transform: scale(1.06);
     }
     .module-tag {
         font-size: 0.71rem;
@@ -3544,6 +3622,7 @@ st.markdown(
         border-radius: 14px;
         padding: 1rem 1.25rem;
         margin-bottom: 1rem;
+        animation: fadeSlideUp 0.32s ease both;
     }
     .slot-guide-title {
         display: flex;
@@ -3579,71 +3658,73 @@ st.markdown(
         line-height: 1.58;
     }
 
-    .subject-circle-card {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        padding: 0.75rem 0.5rem;
-        border-radius: 14px;
+    /* Circular Ring Cards (matching screenshot aesthetic & smooth animation) */
+    .ring-att-card {
+        background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
         border: 1px solid #e2e8f0;
-        background: #f8fafc;
+        border-radius: 14px;
+        padding: 0.85rem 0.95rem;
         margin-bottom: 0.45rem;
+        position: relative;
+        animation: cardPopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+        transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
     }
-    .subject-circle-card.active-subj {
-        background: #f0fdfa;
+    .ring-att-card:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 14px 24px -12px rgba(15, 23, 42, 0.22);
+        border-color: #94a3b8;
+    }
+    .ring-att-card.active-ring-card {
         border-color: #0f766e;
-        box-shadow: 0 8px 18px -12px rgba(15, 118, 110, 0.45);
+        box-shadow: 0 12px 24px -12px rgba(15, 118, 110, 0.35);
     }
-    .subject-badge-circle {
-        width: 74px;
-        height: 74px;
-        border-radius: 50%;
-        background: linear-gradient(145deg, #ffffff 0%, #ccfbf1 100%);
-        border: 2px solid #0f766e;
-        color: #0f172a;
+    .ring-att-top {
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #1e293b;
+        margin-bottom: 0.42rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .ring-att-body {
+        position: relative;
         display: flex;
         align-items: center;
-        justify-content: center;
+        justify-content: space-between;
+        gap: 0.45rem;
+    }
+    .ring-svg {
+        width: 76px;
+        height: 76px;
+        min-width: 76px;
+    }
+    .ring-progress {
+        transition: stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ring-pct-center {
+        position: absolute;
+        left: 14px;
+        top: 28px;
+        width: 48px;
         text-align: center;
-        padding: 0.3rem;
-        font-size: 0.72rem;
-        font-weight: 800;
-        line-height: 1.12;
-        margin-bottom: 0.45rem;
-    }
-    .subject-circle-card.active-subj .subject-badge-circle {
-        background: linear-gradient(145deg, #0f172a 0%, #0f766e 100%);
-        color: #ffffff;
-        border-color: #0f172a;
-    }
-    .subject-meta-line {
         font-size: 0.76rem;
-        color: #475569;
+        font-weight: 800;
+    }
+    .ring-att-pill {
+        background: #e2e8f0;
+        color: #1e293b;
+        font-size: 0.72rem;
         font-weight: 600;
-    }
-    .subject-defaulter-pill {
-        display: inline-block;
-        margin-top: 0.28rem;
-        padding: 0.16rem 0.55rem;
+        padding: 0.24rem 0.65rem;
         border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 700;
-        background: #fef2f2;
-        color: #b91c1c;
-        border: 1px solid #fecaca;
+        text-align: center;
     }
-    .subject-safe-pill {
-        display: inline-block;
-        margin-top: 0.28rem;
-        padding: 0.16rem 0.55rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
+    .ring-att-frac {
+        font-size: 0.78rem;
         font-weight: 700;
-        background: #ecfdf5;
-        color: #047857;
-        border: 1px solid #a7f3d0;
+        color: #0f172a;
+        margin-top: 0.35rem;
     }
     </style>
     """,
@@ -3653,7 +3734,7 @@ st.markdown(
 init_state()
 
 # ==========================================
-# PAGE 1: TEACHER LOGIN, FIRST-TIME SETUP, STUDENT LOGIN & PARENT LOGIN
+# PAGE 1: LOGIN, SETUP, STUDENT LOGIN & PARENT LOGIN
 # ==========================================
 if not st.session_state.logged_in:
   if st.session_state.portal_active:
@@ -3682,9 +3763,9 @@ if not st.session_state.logged_in:
             <div class="login-pill">AttendFlow • Executive Teacher, Student &amp; Parent Studio</div>
             <h1 class="login-hero-title">Attendance Alerts, Subject Tracking &amp; Role Portals</h1>
             <p class="login-hero-sub">
-                Teachers manage marked attendance, exact IST time reminders, and
-                alerts, while students and parents have separate portals matched
-                strictly to their own assigned email addresses.
+                Upload teacher attendance sheets where Overall Attendance goes to
+                Slot 01 alerts and subjects + default TUT/TH/PR entries go to
+                the Subject slot, with separate Student and Parent logins.
             </p>
             <div class="login-feature-list">
                 <div class="login-feature-item">
@@ -4279,29 +4360,30 @@ st.write("")
 class_students = active_cls.get("students", [])
 
 # ------------------------------------------
-# SLOT 01: SEND ATTENDANCE ALERT
+# SLOT 01: SEND ATTENDANCE ALERT (OVERALL TOTAL ONLY)
 # ------------------------------------------
 if st.session_state.current_view == "slot_1":
   with st.container(border=True):
-    st.subheader("Marked Attendance Upload Boxes")
+    st.subheader("Attendance Report Upload (Last Column = Overall Total)")
     st.caption(
-        f"Drop marked attendance files (.csv or .xlsx) for"
-        f" **{active_cls['name']}**. Low-attendance alerts automatically send"
-        " separate emails to **Student (`Dear {name}`)** and **Parent (`Dear"
-        " Parent of {name}`)**."
+        f"Upload attendance sheets (.xlsx or .csv) for **{active_cls['name']}**."
+        " The **last column** is used as **Overall Total** for Slot 01 alerts,"
+        " while the 3 preceding overall columns (`Overall TUT Att.`, `Overall"
+        " TH Att.`, `Overall PR Att.`) and all remaining subject columns are"
+        " routed to the **Subject slot (Slot 04)**."
     )
 
     up_c1, up_c2 = st.columns(2, gap="large")
     with up_c1:
       marked_batch_files = st.file_uploader(
-          "Marked Attendance Box A (Lectures / Primary Sheet)",
+          "Attendance Upload Box A (Division / Primary Sheet)",
           type=["csv", "xlsx"],
           accept_multiple_files=True,
           key=f"marked_att_box_a_{active_cls['id']}",
       )
     with up_c2:
       marked_extra_files = st.file_uploader(
-          "Marked Attendance Box B (Labs / Extra Subject Sheets)",
+          "Attendance Upload Box B (Additional Sheets)",
           type=["csv", "xlsx"],
           accept_multiple_files=True,
           key=f"marked_att_box_b_{active_cls['id']}",
@@ -4310,7 +4392,7 @@ if st.session_state.current_view == "slot_1":
     opt_c1, opt_c2 = st.columns(2)
     with opt_c1:
       send_on_calc_chk = st.checkbox(
-          "Automatically send low-attendance alerts after calculating overall %",
+          "Automatically send low-attendance alerts after reading Overall Total",
           value=bool(st.session_state.auto_send_on_upload),
           key=f"send_on_calc_checkbox_{active_cls['id']}",
       )
@@ -4335,14 +4417,14 @@ if st.session_state.current_view == "slot_1":
     )
 
     if st.button(
-        f"Calculate Overall % & Send Alerts ({len(combined_marked_files)}"
+        f"Process Attendance & Send Overall Alerts ({len(combined_marked_files)}"
         " File(s))",
         type="primary",
         key=f"calc_marked_att_btn_{active_cls['id']}",
         disabled=(len(combined_marked_files) == 0),
         use_container_width=True,
     ):
-      files_ok, studs_ok, parse_errs = calculate_overall_from_files(
+      files_ok, studs_ok, parse_errs = process_uploaded_attendance_files(
           active_cls, combined_marked_files
       )
       for err_item in parse_errs:
@@ -4358,25 +4440,27 @@ if st.session_state.current_view == "slot_1":
 
         if st.session_state.auto_send_on_upload and not new_defaulters.empty:
           with st.spinner(
-              "Overall % calculated — sending separate Student & Parent"
+              "Overall Total updated — sending separate Student & Parent"
               " low-attendance alerts..."
           ):
             ok, fail, send_errs = dispatch_defaulter_emails(
                 new_defaulters,
-                trigger_label="Auto After Marked Attendance Upload",
+                trigger_label="Auto After Attendance Sheet Upload",
                 class_obj=active_cls,
             )
           st.session_state.last_banner_msg = (
-              f"[{active_cls['name']}] Calculated {files_ok} file(s) for"
-              f" {studs_ok} student(s) • Sent {ok} alert email(s), {fail}"
+              f"[{active_cls['name']}] Processed {files_ok} file(s) for"
+              f" {studs_ok} student(s) (Overall Total -> Slot 01; Subjects &"
+              f" TUT/TH/PR -> Subject Slot) • Sent {ok} alert email(s), {fail}"
               " failed."
           )
           for s_err in send_errs[:5]:
             st.error(s_err)
         else:
           st.session_state.last_banner_msg = (
-              f"[{active_cls['name']}] Calculated overall attendance from"
-              f" {files_ok} file(s) for {studs_ok} student(s)."
+              f"[{active_cls['name']}] Processed {files_ok} file(s) for"
+              f" {studs_ok} student(s) (Overall Total -> Slot 01; Subjects &"
+              " TUT/TH/PR -> Subject Slot)."
           )
         save_persistent_data()
         st.rerun()
@@ -4512,7 +4596,9 @@ if st.session_state.current_view == "slot_1":
           st.error(s_err)
 
   with st.container(border=True):
-    st.subheader(f"Calculated Overall Attendance — {active_cls['name']}")
+    st.subheader(
+        f"Overall Attendance (Slot 01 Only) — {active_cls['name']}"
+    )
     if not summary_df.empty:
       st.dataframe(
           summary_df[
@@ -4521,7 +4607,6 @@ if st.session_state.current_view == "slot_1":
                   "name",
                   "email",
                   "parent_email",
-                  "phone",
                   "attendance",
                   "shortfall",
                   "status",
@@ -4534,7 +4619,6 @@ if st.session_state.current_view == "slot_1":
               "name": "Student Name",
               "email": "Student Email",
               "parent_email": "Parent Email",
-              "phone": "Phone",
               "attendance": st.column_config.NumberColumn(
                   "Overall %", format="%.1f%%"
               ),
@@ -4904,8 +4988,7 @@ elif st.session_state.current_view == "slot_6":
     st.caption(
         "Set a reminder for a specific **IST Date & Time** and choose"
         " **Specific Class(es)** or **Total Classes (All Classes)**. When that"
-        " IST timestamp arrives (while the app is open/checked), a"
-        " notification email goes to you (**"
+        " IST timestamp arrives, a notification email goes to you (**"
         + st.session_state.teacher_email
         + "**) and reminder emails go to students."
     )
@@ -5208,11 +5291,17 @@ elif st.session_state.current_view == "slot_6":
             st.rerun()
 
 # ------------------------------------------
-# SLOT 04 (IN BETWEEN 03 & 05): SUBJECT PERFORMANCE & DEFAULTERS
+# SLOT 04: SUBJECT PERFORMANCE & DEFAULTERS (WITH DEFAULT TUT / TH / PR & RING CARDS)
 # ------------------------------------------
 elif st.session_state.current_view == "slot_7":
   render_quick_class_switcher(active_cls, key_prefix="slot7")
   class_subjects: list[str] = active_cls.setdefault("subjects", [])
+  for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
+    norm_d = normalize_subject_name(def_col)
+    if norm_d and norm_d.lower() not in {
+        str(x).strip().lower() for x in class_subjects
+    }:
+      class_subjects.insert(0, norm_d)
 
   current_subj = normalize_subject_name(
       st.session_state.get("slot7_selected_subject", "")
@@ -5226,10 +5315,11 @@ elif st.session_state.current_view == "slot_7":
   st.session_state.slot7_selected_subject = current_subj
 
   with st.container(border=True):
-    st.subheader(f"Manage Class Subjects — {active_cls['name']}")
+    st.subheader(f"Manage Class Subjects & Overall Breakdown — {active_cls['name']}")
     st.caption(
-        "Add or remove subjects for the selected class. Subjects are stored"
-        " per class and switch automatically when you change classes."
+        "Default overall breakdown entries (**Overall TUT Att.**, **Overall TH"
+        " Att.**, **Overall PR Att.**) are included automatically alongside"
+        " all subject columns."
     )
 
     sm_col1, sm_col2, sm_col3 = st.columns(
@@ -5238,7 +5328,7 @@ elif st.session_state.current_view == "slot_7":
     with sm_col1:
       new_subj_input = st.text_input(
           "New Subject Name",
-          placeholder="e.g., Data Structures / Biology",
+          placeholder="e.g., ES26101-LA or Data Structures",
           key=f"slot7_new_subj_input_{active_cls['id']}",
       )
     with sm_col2:
@@ -5296,16 +5386,16 @@ elif st.session_state.current_view == "slot_7":
         st.info("No subjects configured yet for this class.")
 
   with st.container(border=True):
-    st.subheader("Subject Circle Icons — Click to Inspect Subject Defaulters")
+    st.subheader("Subject & Overall Breakdown Ring Cards")
     st.caption(
-        "Each circular badge shows the subject name inside. Click any subject"
-        " circle button below to inspect that subject's defaulters."
+        "Click any circular ring card button below to inspect defaulters and"
+        " upload or clear attendance for that item[cite: 1]."
     )
 
     if not class_subjects:
       st.info(
           f"Add at least one subject above for **{active_cls['name']}** to see"
-          " subject circles."
+          " ring cards."
       )
     else:
       cols_per_row = min(4, max(1, len(class_subjects)))
@@ -5322,33 +5412,44 @@ elif st.session_state.current_view == "slot_7":
               else pd.DataFrame()
           )
           s_calc = int(s_df["has_attendance"].sum()) if not s_df.empty else 0
+          avg_pct = (
+              float(s_df[s_df["has_attendance"]]["attendance"].mean())
+              if s_calc > 0
+              else 0.0
+          )
+          avg_pres = (
+              float(s_df[s_df["has_attendance"]]["present_units"].mean())
+              if s_calc > 0
+              else 0.0
+          )
+          avg_tot = (
+              float(s_df[s_df["has_attendance"]]["total_units"].mean())
+              if s_calc > 0
+              else 0.0
+          )
           is_selected = (
               s_name.strip().lower() == current_subj.strip().lower()
           )
-
-          pill_html = (
-              f'<span class="subject-defaulter-pill">{len(s_defs)} Defaulter(s)</span>'
+          badge_txt = (
+              f"{len(s_defs)} Defaulter(s)"
               if len(s_defs) > 0
-              else (
-                  '<span class="subject-safe-pill">0 Defaulters</span>'
-                  if s_calc > 0
-                  else '<span class="subject-meta-line">No Attendance Yet</span>'
-              )
+              else (f"Avg {s_calc} Marked" if s_calc > 0 else "No Data")
           )
 
           with grid_cols[idx_in_row]:
             st.markdown(
-                f"""
-                <div class="subject-circle-card {'active-subj' if is_selected else ''}">
-                    <div class="subject-badge-circle">{format_circle_badge_text(s_name)}</div>
-                    <div class="subject-meta-line">{s_calc}/{len(s_df)} Marked</div>
-                    {pill_html}
-                </div>
-                """,
+                render_ring_attendance_card_html(
+                    title_top=s_name,
+                    pct=avg_pct,
+                    present_val=round(avg_pres, 1),
+                    total_val=round(avg_tot, 1),
+                    badge_label=badge_txt,
+                    threshold=class_threshold,
+                ),
                 unsafe_allow_html=True,
             )
             if st.button(
-                f"View {s_name} Defaulters",
+                f"View {s_name}",
                 type="primary" if is_selected else "secondary",
                 key=f"slot7_pick_subj_{active_cls['id']}_{row_start + idx_in_row}",
                 use_container_width=True,
@@ -5362,16 +5463,17 @@ elif st.session_state.current_view == "slot_7":
   if active_subject:
     with st.container(border=True):
       st.subheader(
-          f"Upload Subject Attendance — {active_subject} ({active_cls['name']})"
+          f"Upload Attendance Sheet — {active_subject} ({active_cls['name']})"
       )
       st.caption(
-          "Uses the **exact same attendance parser** as overall attendance:"
-          " upload `.csv` or `.xlsx` files containing `P`/`A` columns,"
-          " `present_days`/`total_days`, or `attendance` %."
+          "Supports your teacher's Excel/CSV format: parses all subject"
+          " columns and **Overall TUT Att.** / **Overall TH Att.** /"
+          " **Overall PR Att.** into the Subject slot, while routing the"
+          " final column to **Overall Total (Slot 01)**."
       )
 
       subj_up_files = st.file_uploader(
-          f"Upload {active_subject} Attendance File(s) (.csv or .xlsx)",
+          f"Upload Attendance File(s) for {active_subject} (.csv or .xlsx)",
           type=["csv", "xlsx"],
           accept_multiple_files=True,
           key=f"slot7_subj_uploader_{active_cls['id']}_{active_subject}",
@@ -5380,8 +5482,7 @@ elif st.session_state.current_view == "slot_7":
       btn_calc_col, btn_clr_col = st.columns([2.2, 1.0])
       with btn_calc_col:
         calc_clicked = st.button(
-            f"Calculate {active_subject} Attendance"
-            f" ({len(subj_up_files or [])} File(s))",
+            f"Import & Calculate ({len(subj_up_files or [])} File(s))",
             type="primary",
             key=f"slot7_calc_subj_btn_{active_cls['id']}_{active_subject}",
             disabled=(not subj_up_files),
@@ -5397,16 +5498,17 @@ elif st.session_state.current_view == "slot_7":
           st.rerun()
 
       if calc_clicked:
-        f_ok, s_ok, s_errs = calculate_subject_attendance_from_files(
-            active_cls, active_subject, list(subj_up_files or [])
+        f_ok, s_ok, s_errs = process_uploaded_attendance_files(
+            active_cls, list(subj_up_files or [])
         )
         for e_msg in s_errs:
           st.warning(e_msg)
         if s_ok > 0:
           save_persistent_data()
           st.session_state.last_banner_msg = (
-              f"[{active_cls['name']} • {active_subject}] Calculated {f_ok}"
-              f" file(s) for {s_ok} student(s)."
+              f"[{active_cls['name']}] Processed {f_ok} file(s) for {s_ok}"
+              " student(s) — Subjects & TUT/TH/PR updated in Subject slot;"
+              " Overall Total updated in Slot 01."
           )
           st.rerun()
         elif not s_errs:
@@ -5585,8 +5687,7 @@ elif st.session_state.current_view == "slot_7":
 
     with st.container(border=True):
       st.subheader(
-          f"All Students Subject Breakdown — {active_subject}"
-          f" ({active_cls['name']})"
+          f"All Students Breakdown — {active_subject} ({active_cls['name']})"
       )
       if not subj_summary_df.empty:
         st.dataframe(
@@ -5639,7 +5740,7 @@ elif st.session_state.current_view == "slot_4":
     if not history_list:
       st.info(
           "No emails traced yet. Dispatches from **Slot 01**, **Slot 02**, **Slot"
-          " 03**, and **Slot 07** appear here automatically."
+          " 03**, and **Slot 04** appear here automatically."
       )
     else:
       hist_df = pd.DataFrame(history_list)
@@ -5744,13 +5845,13 @@ elif st.session_state.current_view == "slot_5":
       with st.form(
           f"add_student_form_{active_cls['id']}", clear_on_submit=True
       ):
-        f_roll = st.text_input("Roll Number", placeholder="103")
-        f_name = st.text_input("Student Name *", placeholder="Rohan Deshmukh")
+        f_roll = st.text_input("Roll Number", placeholder="401")
+        f_name = st.text_input("Student Name *", placeholder="Patil Omkar Yogesh")
         f_email = st.text_input(
-            "Student Email ID *", placeholder="rohan.student@example.com"
+            "Student Email ID *", placeholder="omkar.student@example.com"
         )
         f_parent_email = st.text_input(
-            "Parent Email ID *", placeholder="rohan.parent@example.com"
+            "Parent Email ID *", placeholder="omkar.parent@example.com"
         )
         f_phone = st.text_input(
             "Phone Number (for SMS / WhatsApp)",
@@ -6015,8 +6116,8 @@ elif st.session_state.current_view == "slot_3":
     )
     if summary_df.empty or calc_count == 0:
       st.info(
-          f"No marked attendance calculated for **{active_cls['name']}** yet."
-          " Drop marked attendance files in **Slot 01** first."
+          f"No overall attendance calculated for **{active_cls['name']}** yet."
+          " Upload an attendance sheet in **Slot 01** first."
       )
     elif defaulters_df.empty:
       st.success(
