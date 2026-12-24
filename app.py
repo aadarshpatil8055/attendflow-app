@@ -111,18 +111,18 @@ SLOTS_CONFIG = [
         "tag": "SUBJECT & TUT/TH/PR",
         "title": "Subject Performance & Defaulters",
         "summary": (
-            "Includes default Overall TUT/TH/PR entries and subject columns;"
-            " clicking a subject icon immediately shows its defaulters and"
-            " supports direct subject sheet uploads."
+            "Includes default Overall TUT/TH/PR entries and all uploaded"
+            " subject columns; clicking a subject icon opens that subject's"
+            " dedicated defaulter & upload subpage."
         ),
         "points": [
             (
-                "Includes `Overall TUT Att.`, `Overall TH Att.`, and `Overall"
-                " PR Att.` automatically alongside added subjects."
+                "Stores all subject columns and `Overall TUT Att.`, `Overall"
+                " TH Att.`, and `Overall PR Att.` from uploaded sheets."
             ),
             (
-                "Clicking any subject icon immediately displays that subject's"
-                " defaulters and lets you upload a subject attendance file."
+                "Pressing any subject icon opens its subpage with defaulters,"
+                " alert sending, and subject sheet upload."
             ),
         ],
     },
@@ -872,6 +872,7 @@ def init_state() -> None:
       "portal_role": "student",
       "portal_lookup_email": "",
       "current_view": "hub",
+      "slot7_subpage_open": False,
       "teacher_email": "",
       "teacher_app_password": "",
       "twilio_account_sid": "",
@@ -1100,6 +1101,7 @@ def logout_teacher_session() -> None:
   st.session_state.logged_in = False
   st.session_state.portal_active = False
   st.session_state.current_view = "hub"
+  st.session_state.slot7_subpage_open = False
   st.session_state.teacher_app_password = ""
   st.session_state.loaded_email_key = ""
   st.session_state.last_banner_msg = ""
@@ -1121,6 +1123,7 @@ def set_active_class_id(class_id: str, persist: bool = True) -> None:
   classes_map: dict[str, dict] = st.session_state.classes
   if class_id in classes_map:
     st.session_state.active_class_id = class_id
+    st.session_state.slot7_subpage_open = False
     c_subjs = classes_map[class_id].get("subjects") or []
     st.session_state.slot7_selected_subject = c_subjs[0] if c_subjs else ""
     if persist:
@@ -1741,21 +1744,32 @@ def process_due_scheduled_reminders() -> list[str]:
 
 
 # ==========================================
-# ATTENDANCE SHEET PARSING (LAST COL = OVERALL TOTAL; TUT/TH/PR & SUBJECTS -> SLOT 04)
+# ATTENDANCE SHEET PARSING (ALL SUBJECTS + OVERALL TOTAL)
 # ==========================================
 def parse_attendance_cell_value(val: object) -> tuple[bool, float, float, float]:
   if val is None or (isinstance(val, float) and pd.isna(val)):
     return False, 0.0, 0.0, 0.0
   s = str(val).strip()
-  if not s or s in {"-", "—", "–", "NA", "N/A", "na", "n/a", "null", "None"}:
+  if not s or s.lower() in {
+      "-",
+      "—",
+      "–",
+      "na",
+      "n/a",
+      "null",
+      "none",
+      "ab",
+      "absent",
+  }:
     return False, 0.0, 0.0, 0.0
 
-  frac_match = re.match(
-      r"^\s*([+-]?\d+(?:\.\d+)?)\s*/\s*([+-]?\d+(?:\.\d+)?)\s*$", s
+  frac_with_pct = re.match(
+      r"^\s*([+-]?\d+(?:\.\d+)?)\s*/\s*([+-]?\d+(?:\.\d+)?)\s*(?:\([^)]*\))?\s*%?\s*$",
+      s,
   )
-  if frac_match:
-    pres = float(frac_match.group(1))
-    tot = float(frac_match.group(2))
+  if frac_with_pct:
+    pres = float(frac_with_pct.group(1))
+    tot = float(frac_with_pct.group(2))
     if tot > 0:
       pct = round(max(0.0, min(100.0, (pres / tot) * 100.0)), 1)
       return True, pres, tot, pct
@@ -1783,22 +1797,84 @@ def load_spreadsheet_dataframe(
 
 
 def _find_attendance_header_row(raw_df: pd.DataFrame) -> int | None:
-  max_scan = min(len(raw_df), 30)
+  max_scan = min(len(raw_df), 35)
   for r_idx in range(max_scan):
     row_vals = [
-        str(raw_df.iloc[r_idx, c_idx]).strip().lower()
+        re.sub(r"\s+", " ", str(raw_df.iloc[r_idx, c_idx]).strip().lower())
         for c_idx in range(len(raw_df.columns))
         if pd.notna(raw_df.iloc[r_idx, c_idx])
     ]
     has_roll = any(
-        x in {"roll no", "roll_no", "roll", "rollno"} for x in row_vals
+        x in {
+            "roll no",
+            "roll_no",
+            "roll",
+            "rollno",
+            "roll no.",
+            "seat no",
+            "seat no.",
+            "prn",
+            "id",
+        }
+        for x in row_vals
     )
     has_name = any(
-        x in {"name", "student name", "student_name"} for x in row_vals
+        x in {
+            "name",
+            "student name",
+            "student_name",
+            "name of student",
+            "student",
+        }
+        for x in row_vals
     )
     if has_roll and has_name:
       return r_idx
   return None
+
+
+def _build_effective_headers(
+    raw_df: pd.DataFrame, hdr_idx: int
+) -> list[str]:
+  n_cols = len(raw_df.columns)
+  base_headers = [
+      re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx, c]).strip())
+      if pd.notna(raw_df.iloc[hdr_idx, c])
+      else ""
+      for c in range(n_cols)
+  ]
+  parent_headers = [""] * n_cols
+  if hdr_idx > 0:
+    active_parent = ""
+    for c in range(n_cols):
+      p_val = (
+          re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx - 1, c]).strip())
+          if pd.notna(raw_df.iloc[hdr_idx - 1, c])
+          else ""
+      )
+      if p_val and p_val.lower() not in {"nan", "none"}:
+        active_parent = p_val
+      if active_parent:
+        parent_headers[c] = active_parent
+
+  effective: list[str] = []
+  for c in range(n_cols):
+    bh = base_headers[c]
+    ph = parent_headers[c]
+    if bh and bh.lower() not in {"nan", "none"}:
+      if (
+          ph
+          and ph.lower() not in bh.lower()
+          and bh.lower() in {"tut", "th", "pr", "att", "att.", "total", "%"}
+      ):
+        effective.append(f"{ph} {bh}".strip())
+      else:
+        effective.append(bh)
+    elif ph and ph.lower() not in {"nan", "none"}:
+      effective.append(ph)
+    else:
+      effective.append("")
+  return effective
 
 
 def _extract_rows_from_attendance_sheet(
@@ -1808,12 +1884,7 @@ def _extract_rows_from_attendance_sheet(
   if hdr_idx is None:
     return [], []
 
-  headers_raw = [
-      str(raw_df.iloc[hdr_idx, c]).strip()
-      if pd.notna(raw_df.iloc[hdr_idx, c])
-      else ""
-      for c in range(len(raw_df.columns))
-  ]
+  headers_raw = _build_effective_headers(raw_df, hdr_idx)
   non_empty_cols = [c for c, h in enumerate(headers_raw) if h != ""]
   if not non_empty_cols:
     return [], []
@@ -1822,9 +1893,25 @@ def _extract_rows_from_attendance_sheet(
   name_col = None
   for c in non_empty_cols:
     hl = headers_raw[c].lower()
-    if roll_col is None and hl in {"roll no", "roll_no", "roll", "rollno"}:
+    if roll_col is None and hl in {
+        "roll no",
+        "roll_no",
+        "roll",
+        "rollno",
+        "roll no.",
+        "seat no",
+        "seat no.",
+        "prn",
+        "id",
+    }:
       roll_col = c
-    if name_col is None and hl in {"name", "student name", "student_name"}:
+    if name_col is None and hl in {
+        "name",
+        "student name",
+        "student_name",
+        "name of student",
+        "student",
+    }:
       name_col = c
 
   if roll_col is None or name_col is None:
@@ -1837,10 +1924,13 @@ def _extract_rows_from_attendance_sheet(
       "sr no",
       "sr. no",
       "sr_no",
+      "s.no",
+      "sno",
       "roll no",
       "roll_no",
       "roll",
       "rollno",
+      "roll no.",
       "name",
       "student name",
       "student_name",
@@ -1852,11 +1942,13 @@ def _extract_rows_from_attendance_sheet(
       "overall att.",
       "overall att",
       "overall attendance",
+      "overall total",
+      "grand total",
   }
 
   subject_cols: list[tuple[int, str]] = []
   for c in non_empty_cols:
-    if c in {roll_col, name_col, last_col_idx}:
+    if c in {roll_col, name_col}:
       continue
     h_norm = normalize_subject_name(headers_raw[c])
     if not h_norm or h_norm.lower() in skip_headers:
@@ -1882,6 +1974,7 @@ def _extract_rows_from_attendance_sheet(
         "avg",
         "class average",
         "overall",
+        "grand total",
     }:
       continue
 
@@ -2090,12 +2183,7 @@ def process_subject_attendance_upload(
         if hdr_idx is None:
           continue
 
-        headers_raw = [
-            str(raw_df.iloc[hdr_idx, c]).strip()
-            if pd.notna(raw_df.iloc[hdr_idx, c])
-            else ""
-            for c in range(len(raw_df.columns))
-        ]
+        headers_raw = _build_effective_headers(raw_df, hdr_idx)
         non_empty_cols = [c for c, h in enumerate(headers_raw) if h != ""]
         if not non_empty_cols:
           continue
@@ -2109,12 +2197,19 @@ def process_subject_attendance_upload(
               "roll_no",
               "roll",
               "rollno",
+              "roll no.",
+              "seat no",
+              "seat no.",
+              "prn",
+              "id",
           }:
             roll_col = c
           if name_col is None and hl in {
               "name",
               "student name",
               "student_name",
+              "name of student",
+              "student",
           }:
             name_col = c
         if roll_col is None or name_col is None:
@@ -2153,6 +2248,7 @@ def process_subject_attendance_upload(
               "avg",
               "class average",
               "overall",
+              "grand total",
           }:
             continue
 
@@ -3900,6 +3996,7 @@ if not st.session_state.logged_in:
               st.session_state.logged_in = True
               st.session_state.portal_active = False
               st.session_state.current_view = "hub"
+              st.session_state.slot7_subpage_open = False
               save_persistent_data(clean_si_email)
               st.rerun()
 
@@ -4011,6 +4108,7 @@ if not st.session_state.logged_in:
               st.session_state.active_class_id = "class_1"
               st.session_state.scheduled_reminders = []
               st.session_state.dispatch_history = []
+              st.session_state.slot7_subpage_open = False
               st.session_state.loaded_email_key = clean_ca_email
               saved_ok = save_persistent_data(clean_ca_email)
               if db_connected and not saved_ok:
@@ -4093,6 +4191,7 @@ if not st.session_state.logged_in:
             st.session_state.teacher_app_password = decrypt_app_password(
                 final_enc_pw
             )
+            st.session_state.slot7_subpage_open = False
             st.session_state.loaded_email_key = clean_rp_email
             saved_ok = save_persistent_data(clean_rp_email)
             if db_connected and not saved_ok:
@@ -4280,6 +4379,8 @@ if st.session_state.current_view == "hub":
             use_container_width=True,
         ):
           st.session_state.current_view = slot["id"]
+          if slot["id"] == "slot_7":
+            st.session_state.slot7_subpage_open = False
           st.rerun()
 
   st.stop()
@@ -4292,12 +4393,20 @@ active_slot_meta = next(
     SLOTS_CONFIG[0],
 )
 
+subpage_title_extra = ""
+if (
+    st.session_state.current_view == "slot_7"
+    and st.session_state.get("slot7_subpage_open")
+    and st.session_state.get("slot7_selected_subject")
+):
+  subpage_title_extra = f" • {st.session_state.slot7_selected_subject} Subpage"
+
 st.markdown(
     f"""
     <div class="studio-banner">
         <div class="studio-banner-row">
             <div>
-                <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']} • {active_slot_meta['circle_label']}</div>
+                <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']} • {active_slot_meta['circle_label']}{subpage_title_extra}</div>
                 <h1 class="studio-title">{active_slot_meta['title']}</h1>
             </div>
             <span class="studio-badge">{active_cls['name']} • Limit &lt; {class_threshold}%</span>
@@ -4314,6 +4423,7 @@ nav_cols = st.columns(
 with nav_cols[0]:
   if st.button("All Slots", key="sp_nav_hub", use_container_width=True):
     st.session_state.current_view = "hub"
+    st.session_state.slot7_subpage_open = False
     st.rerun()
 
 for idx, slot_item in enumerate(SLOTS_CONFIG):
@@ -4327,12 +4437,15 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
         use_container_width=True,
     ):
       st.session_state.current_view = slot_item["id"]
+      if slot_item["id"] == "slot_7":
+        st.session_state.slot7_subpage_open = False
       st.rerun()
 
 with nav_cols[8]:
   if st.button("Clear %", key="sp_clear_pct_btn", use_container_width=True):
     if (
         st.session_state.current_view == "slot_7"
+        and st.session_state.get("slot7_subpage_open")
         and st.session_state.get("slot7_selected_subject")
     ):
       clear_subject_attendance(
@@ -4392,8 +4505,8 @@ if st.session_state.current_view == "slot_1":
         f"Upload attendance sheets (.xlsx or .csv) for **{active_cls['name']}**."
         " The **last column** is used as **Overall Total** for Slot 01 alerts,"
         " while the 3 preceding overall columns (`Overall TUT Att.`, `Overall"
-        " TH Att.`, `Overall PR Att.`) and all remaining subject columns are"
-        " routed to the **Subject slot (Slot 04)**."
+        " TH Att.`, `Overall PR Att.`) and all subject columns are routed to"
+        " the **Subject slot (Slot 04)**."
     )
 
     up_c1, up_c2 = st.columns(2, gap="large")
@@ -5113,7 +5226,7 @@ elif st.session_state.current_view == "slot_6":
               st.rerun()
 
 # ------------------------------------------
-# SLOT 04: SUBJECT PERFORMANCE & DEFAULTERS
+# SLOT 04: SUBJECT ICONS & DEDICATED SUBJECT SUBPAGES
 # ------------------------------------------
 elif st.session_state.current_view == "slot_7":
   render_quick_class_switcher(active_cls, key_prefix="slot7")
@@ -5128,6 +5241,12 @@ elif st.session_state.current_view == "slot_7":
     ns = normalize_subject_name(s_raw)
     if ns and ns.lower() not in {x.lower() for x in subject_options}:
       subject_options.append(ns)
+  for s_rec in class_students:
+    if isinstance(s_rec, dict) and isinstance(s_rec.get("subjects"), dict):
+      for sk in s_rec["subjects"].keys():
+        ns = normalize_subject_name(sk)
+        if ns and ns.lower() not in {x.lower() for x in subject_options}:
+          subject_options.append(ns)
   active_cls["subjects"] = list(subject_options)
 
   cur_sel_subj = normalize_subject_name(
@@ -5144,346 +5263,369 @@ elif st.session_state.current_view == "slot_7":
     )
     st.session_state.slot7_selected_subject = cur_sel_subj
 
-  with st.container(border=True):
-    st.subheader(
-        f"Subject Icons & Defaulters — {active_cls['name']}"
-    )
-    st.caption(
-        "Click any **Subject Icon / Button** below (including default"
-        " `Overall TUT Att.`, `Overall TH Att.`, and `Overall PR Att.`) to"
-        " immediately view that subject's defaulters."
-    )
+  subpage_open = bool(st.session_state.get("slot7_subpage_open", False))
 
-    if subject_options:
-      per_row = min(4, len(subject_options))
-      for start_idx in range(0, len(subject_options), per_row):
-        row_subjs = subject_options[start_idx : start_idx + per_row]
-        icon_cols = st.columns(per_row, gap="small")
-        for c_i, subj_lbl in enumerate(row_subjs):
-          is_sel = subj_lbl.lower() == cur_sel_subj.lower()
-          s_df_tmp = compute_subject_summary(
-              class_students, subj_lbl, threshold=class_threshold
-          )
-          s_def_cnt = (
-              int((s_df_tmp["status"] == "Defaulter").sum())
-              if not s_df_tmp.empty
-              else 0
-          )
-          with icon_cols[c_i]:
-            st.markdown(
-                f"""
-                <div style="display:flex;align-items:center;gap:0.55rem;margin-bottom:0.35rem;">
-                    <div class="slot-guide-circle" style="width:44px;height:44px;min-width:44px;font-size:0.58rem;{'background:#0f766e;color:#ffffff;border-color:#0f172a;' if is_sel else ''}">
-                        {format_circle_badge_text(subj_lbl)}
-                    </div>
-                    <div style="font-size:0.78rem;font-weight:700;color:#0f172a;">
-                        Defaulters: {s_def_cnt}
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+  if not subpage_open:
+    with st.container(border=True):
+      st.subheader(f"Subject Icons — {active_cls['name']}")
+      st.caption(
+          "Press any **Subject Icon / Button** below to open that subject's"
+          " **Defaulters & Sheet Upload Subpage**."
+      )
+
+      if subject_options:
+        per_row = min(4, len(subject_options))
+        for start_idx in range(0, len(subject_options), per_row):
+          row_subjs = subject_options[start_idx : start_idx + per_row]
+          icon_cols = st.columns(per_row, gap="small")
+          for c_i, subj_lbl in enumerate(row_subjs):
+            s_df_tmp = compute_subject_summary(
+                class_students, subj_lbl, threshold=class_threshold
             )
-            if st.button(
-                f"{subj_lbl} ({s_def_cnt})",
-                key=f"slot7_subj_icon_btn_{active_cls['id']}_{start_idx}_{c_i}",
-                type="primary" if is_sel else "secondary",
-                use_container_width=True,
-            ):
-              st.session_state.slot7_selected_subject = subj_lbl
-              st.rerun()
-
-    st.divider()
-    add_c1, add_c2, add_c3 = st.columns(
-        [1.8, 1.0, 1.2], vertical_alignment="bottom"
-    )
-    with add_c1:
-      new_subj_in = st.text_input(
-          "Add Subject Column",
-          placeholder="e.g., Data Structures, Lab 2",
-          key=f"slot7_new_subj_input_{active_cls['id']}",
-      )
-    with add_c2:
-      if st.button(
-          "Add Subject",
-          type="primary",
-          key=f"slot7_add_subj_btn_{active_cls['id']}",
-          use_container_width=True,
-      ):
-        ok_a, msg_a = add_subject_to_class(active_cls, new_subj_in)
-        if ok_a:
-          st.session_state.slot7_selected_subject = normalize_subject_name(
-              new_subj_in
-          )
-          save_persistent_data()
-          st.success(msg_a)
-          st.rerun()
-        else:
-          st.warning(msg_a)
-    with add_c3:
-      del_target = st.selectbox(
-          "Delete Subject",
-          options=[""] + subject_options,
-          key=f"slot7_del_subj_select_{active_cls['id']}",
-      )
-      if del_target and st.button(
-          f"Delete '{del_target}'",
-          key=f"slot7_del_subj_btn_{active_cls['id']}",
-          use_container_width=True,
-      ):
-        ok_d, msg_d = delete_subject_from_class(active_cls, del_target)
-        if ok_d:
-          if st.session_state.slot7_selected_subject.lower() == del_target.lower():
-            st.session_state.slot7_selected_subject = (
-                active_cls["subjects"][0]
-                if active_cls.get("subjects")
-                else "Overall TUT Att."
+            s_def_cnt = (
+                int((s_df_tmp["status"] == "Defaulter").sum())
+                if not s_df_tmp.empty
+                else 0
             )
-          save_persistent_data()
-          st.success(msg_d)
-          st.rerun()
-        else:
-          st.warning(msg_d)
+            with icon_cols[c_i]:
+              st.markdown(
+                  f"""
+                  <div style="display:flex;align-items:center;gap:0.55rem;margin-bottom:0.35rem;">
+                      <div class="slot-guide-circle" style="width:44px;height:44px;min-width:44px;font-size:0.58rem;">
+                          {format_circle_badge_text(subj_lbl)}
+                      </div>
+                      <div style="font-size:0.78rem;font-weight:700;color:#0f172a;">
+                          Defaulters: {s_def_cnt}
+                      </div>
+                  </div>
+                  """,
+                  unsafe_allow_html=True,
+              )
+              if st.button(
+                  f"{subj_lbl} ({s_def_cnt})",
+                  key=f"slot7_open_subpage_btn_{active_cls['id']}_{start_idx}_{c_i}",
+                  type="primary",
+                  use_container_width=True,
+              ):
+                st.session_state.slot7_selected_subject = subj_lbl
+                st.session_state.slot7_subpage_open = True
+                save_persistent_data()
+                st.rerun()
 
-  with st.container(border=True):
-    st.subheader(
-        f"Upload Attendance Sheet for {cur_sel_subj} — {active_cls['name']}"
-    )
-    st.caption(
-        f"Upload a `.csv` or `.xlsx` sheet for **{cur_sel_subj}**. It matches"
-        f" the `{cur_sel_subj}` column if present, or uses the last column"
-        " / chosen column, and immediately updates defaulters below."
-    )
-    subj_upload_files = st.file_uploader(
-        f"Subject Sheet Upload ({cur_sel_subj})",
-        type=["csv", "xlsx"],
-        accept_multiple_files=True,
-        key=f"slot7_subj_file_uploader_{active_cls['id']}_{cur_sel_subj}",
-    )
-    col_pick_options = ["Auto-detect / Last Column"]
-    if subj_upload_files:
-      try:
-        first_f = subj_upload_files[0]
-        preview_df = load_spreadsheet_dataframe(first_f)
-        for c_name in preview_df.columns:
-          if c_name and c_name not in col_pick_options:
-            col_pick_options.append(c_name)
-      except Exception:
-        pass
-
-    chosen_subj_col = st.selectbox(
-        "Attendance Value Column in Uploaded Sheet",
-        options=col_pick_options,
-        key=f"slot7_subj_col_select_{active_cls['id']}_{cur_sel_subj}",
-    )
-
-    if st.button(
-        f"Upload & Refresh {cur_sel_subj} Defaulters"
-        f" ({len(subj_upload_files or [])} File(s))",
-        type="primary",
-        key=f"slot7_upload_subj_btn_{active_cls['id']}_{cur_sel_subj}",
-        disabled=(not subj_upload_files),
-        use_container_width=True,
-    ):
-      f_ok, st_ok, up_errs = process_subject_attendance_upload(
-          class_obj=active_cls,
-          subject_name=cur_sel_subj,
-          uploaded_files=list(subj_upload_files or []),
-          source_column_mode=chosen_subj_col,
+      st.divider()
+      add_c1, add_c2, add_c3 = st.columns(
+          [1.8, 1.0, 1.2], vertical_alignment="bottom"
       )
-      for err_m in up_errs:
-        st.warning(err_m)
-      if st_ok > 0:
-        save_persistent_data()
-        st.session_state.last_banner_msg = (
-            f"[{active_cls['name']}] Updated {cur_sel_subj} attendance for"
-            f" {st_ok} student record(s) across {f_ok} file(s)."
+      with add_c1:
+        new_subj_in = st.text_input(
+            "Add Subject Column",
+            placeholder="e.g., Data Structures, Lab 2",
+            key=f"slot7_new_subj_input_{active_cls['id']}",
         )
-        st.rerun()
-      elif not up_errs:
-        st.warning("No valid student attendance rows found in uploaded file(s).")
-
-  subj_summary_df = compute_subject_summary(
-      class_students, cur_sel_subj, threshold=class_threshold
-  )
-  subj_defaulters_df = (
-      subj_summary_df[subj_summary_df["status"] == "Defaulter"].copy()
-      if not subj_summary_df.empty
-      else pd.DataFrame()
-  )
-
-  with st.container(border=True):
-    st.subheader(
-        f"Defaulters for {cur_sel_subj} (< {class_threshold}%) —"
-        f" {active_cls['name']}"
-    )
-    st.caption(
-        f"Showing students below **{class_threshold}%** in"
-        f" **{cur_sel_subj}** immediately upon selection."
-    )
-
-    if subj_defaulters_df.empty:
-      st.success(
-          f"No defaulters below {class_threshold}% in **{cur_sel_subj}**"
-          f" for {active_cls['name']}."
-      )
-    else:
-      st.dataframe(
-          subj_defaulters_df[
-              [
-                  "roll_no",
-                  "name",
-                  "email",
-                  "parent_email",
-                  "present_units",
-                  "total_units",
-                  "attendance",
-                  "shortfall",
-                  "recovery_classes",
-              ]
-          ],
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "roll_no": "Roll No",
-              "name": "Student Name",
-              "email": "Student Email",
-              "parent_email": "Parent Email",
-              "present_units": st.column_config.NumberColumn(
-                  "Present", format="%.1f"
-              ),
-              "total_units": st.column_config.NumberColumn(
-                  "Total", format="%.1f"
-              ),
-              "attendance": st.column_config.NumberColumn(
-                  f"{cur_sel_subj} %", format="%.1f%%"
-              ),
-              "shortfall": st.column_config.NumberColumn(
-                  "Shortfall %", format="%.1f%%"
-              ),
-              "recovery_classes": st.column_config.NumberColumn(
-                  "Est. Classes Needed", format="%d"
-              ),
-          },
-      )
-
-      inc_par_s7 = st.checkbox(
-          "Also send Parent Alert ('Dear Parent of {name}') alongside Student"
-          " Alert ('Dear {name}')",
-          value=bool(st.session_state.get("slot7_include_parent_alert", True)),
-          key=f"slot7_inc_parent_chk_{active_cls['id']}",
-      )
-      if inc_par_s7 != st.session_state.slot7_include_parent_alert:
-        st.session_state.slot7_include_parent_alert = inc_par_s7
-        save_persistent_data()
-
-      s7_ss = st.text_input(
-          "Subject Student Alert Subject",
-          value=st.session_state.subject_student_subject_template,
-          key=f"slot7_ss_{active_cls['id']}",
-      )
-      s7_sb = st.text_area(
-          "Subject Student Alert Body",
-          value=st.session_state.subject_student_body_template,
-          height=115,
-          key=f"slot7_sb_{active_cls['id']}",
-      )
-      s7_ps = st.text_input(
-          "Subject Parent Alert Subject",
-          value=st.session_state.subject_parent_subject_template,
-          key=f"slot7_ps_{active_cls['id']}",
-          disabled=not inc_par_s7,
-      )
-      s7_pb = st.text_area(
-          "Subject Parent Alert Body",
-          value=st.session_state.subject_parent_body_template,
-          height=115,
-          key=f"slot7_pb_{active_cls['id']}",
-          disabled=not inc_par_s7,
-      )
-
-      sa1, sa2 = st.columns(2)
-      with sa1:
+      with add_c2:
         if st.button(
-            "Save Subject Alert Templates",
-            key=f"slot7_save_tpl_{active_cls['id']}",
-            use_container_width=True,
-        ):
-          st.session_state.subject_student_subject_template = s7_ss
-          st.session_state.subject_student_body_template = s7_sb
-          st.session_state.subject_parent_subject_template = s7_ps
-          st.session_state.subject_parent_body_template = s7_pb
-          save_persistent_data()
-          st.success("Subject alert templates saved!")
-      with sa2:
-        if st.button(
-            f"Send {cur_sel_subj} Alerts to {len(subj_defaulters_df)}"
-            " Defaulter(s)",
+            "Add Subject",
             type="primary",
-            key=f"slot7_send_alerts_{active_cls['id']}",
+            key=f"slot7_add_subj_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          st.session_state.subject_student_subject_template = s7_ss
-          st.session_state.subject_student_body_template = s7_sb
-          st.session_state.subject_parent_subject_template = s7_ps
-          st.session_state.subject_parent_body_template = s7_pb
-          with st.spinner(
-              f"Sending {cur_sel_subj} low-attendance alerts..."
-          ):
-            ok, fail, send_errs = dispatch_subject_defaulter_emails(
-                defaulters_df=subj_defaulters_df,
-                subject_name=cur_sel_subj,
-                class_obj=active_cls,
-                include_parent=bool(inc_par_s7),
-                student_subj_tpl=s7_ss,
-                student_body_tpl=s7_sb,
-                parent_subj_tpl=s7_ps,
-                parent_body_tpl=s7_pb,
+          ok_a, msg_a = add_subject_to_class(active_cls, new_subj_in)
+          if ok_a:
+            st.session_state.slot7_selected_subject = normalize_subject_name(
+                new_subj_in
             )
-          st.success(f"Sent {ok} subject alert email(s), {fail} failed.")
-          for e in send_errs[:5]:
-            st.error(e)
+            save_persistent_data()
+            st.success(msg_a)
+            st.rerun()
+          else:
+            st.warning(msg_a)
+      with add_c3:
+        del_target = st.selectbox(
+            "Delete Subject",
+            options=[""] + subject_options,
+            key=f"slot7_del_subj_select_{active_cls['id']}",
+        )
+        if del_target and st.button(
+            f"Delete '{del_target}'",
+            key=f"slot7_del_subj_btn_{active_cls['id']}",
+            use_container_width=True,
+        ):
+          ok_d, msg_d = delete_subject_from_class(active_cls, del_target)
+          if ok_d:
+            if (
+                st.session_state.slot7_selected_subject.lower()
+                == del_target.lower()
+            ):
+              st.session_state.slot7_selected_subject = (
+                  active_cls["subjects"][0]
+                  if active_cls.get("subjects")
+                  else "Overall TUT Att."
+              )
+            save_persistent_data()
+            st.success(msg_d)
+            st.rerun()
+          else:
+            st.warning(msg_d)
 
-  with st.container(border=True):
-    st.subheader(f"All Students in {cur_sel_subj} — {active_cls['name']}")
-    if not subj_summary_df.empty:
-      st.dataframe(
-          subj_summary_df[
-              [
-                  "roll_no",
-                  "name",
-                  "present_units",
-                  "total_units",
-                  "attendance",
-                  "shortfall",
-                  "recovery_classes",
-                  "status",
-              ]
-          ],
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "roll_no": "Roll No",
-              "name": "Student Name",
-              "present_units": st.column_config.NumberColumn(
-                  "Present", format="%.1f"
-              ),
-              "total_units": st.column_config.NumberColumn(
-                  "Total", format="%.1f"
-              ),
-              "attendance": st.column_config.NumberColumn(
-                  f"{cur_sel_subj} %", format="%.1f%%"
-              ),
-              "shortfall": st.column_config.NumberColumn(
-                  "Shortfall %", format="%.1f%%"
-              ),
-              "recovery_classes": st.column_config.NumberColumn(
-                  "Est. Classes Needed", format="%d"
-              ),
-              "status": "Status",
-          },
+  else:
+    with st.container(border=True):
+      back_c1, back_c2 = st.columns([1.2, 2.8], vertical_alignment="center")
+      with back_c1:
+        if st.button(
+            "← Back to Subject Icons",
+            type="primary",
+            key=f"slot7_back_icons_btn_{active_cls['id']}",
+            use_container_width=True,
+        ):
+          st.session_state.slot7_subpage_open = False
+          st.rerun()
+      with back_c2:
+        st.markdown(
+            f"### {cur_sel_subj} Subpage — {active_cls['name']}"
+        )
+
+    subj_summary_df = compute_subject_summary(
+        class_students, cur_sel_subj, threshold=class_threshold
+    )
+    subj_defaulters_df = (
+        subj_summary_df[subj_summary_df["status"] == "Defaulter"].copy()
+        if not subj_summary_df.empty
+        else pd.DataFrame()
+    )
+
+    with st.container(border=True):
+      st.subheader(
+          f"Defaulters for {cur_sel_subj} (< {class_threshold}%) —"
+          f" {active_cls['name']}"
       )
-    else:
-      st.info("No students in this class yet.")
+
+      if subj_defaulters_df.empty:
+        st.success(
+            f"No defaulters below {class_threshold}% in **{cur_sel_subj}**"
+            f" for {active_cls['name']}."
+        )
+      else:
+        st.dataframe(
+            subj_defaulters_df[
+                [
+                    "roll_no",
+                    "name",
+                    "email",
+                    "parent_email",
+                    "present_units",
+                    "total_units",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "roll_no": "Roll No",
+                "name": "Student Name",
+                "email": "Student Email",
+                "parent_email": "Parent Email",
+                "present_units": st.column_config.NumberColumn(
+                    "Present", format="%.1f"
+                ),
+                "total_units": st.column_config.NumberColumn(
+                    "Total", format="%.1f"
+                ),
+                "attendance": st.column_config.NumberColumn(
+                    f"{cur_sel_subj} %", format="%.1f%%"
+                ),
+                "shortfall": st.column_config.NumberColumn(
+                    "Shortfall %", format="%.1f%%"
+                ),
+                "recovery_classes": st.column_config.NumberColumn(
+                    "Est. Classes Needed", format="%d"
+                ),
+            },
+        )
+
+        inc_par_s7 = st.checkbox(
+            "Also send Parent Alert ('Dear Parent of {name}') alongside Student"
+            " Alert ('Dear {name}')",
+            value=bool(
+                st.session_state.get("slot7_include_parent_alert", True)
+            ),
+            key=f"slot7_inc_parent_chk_{active_cls['id']}",
+        )
+        if inc_par_s7 != st.session_state.slot7_include_parent_alert:
+          st.session_state.slot7_include_parent_alert = inc_par_s7
+          save_persistent_data()
+
+        s7_ss = st.text_input(
+            "Subject Student Alert Subject",
+            value=st.session_state.subject_student_subject_template,
+            key=f"slot7_ss_{active_cls['id']}",
+        )
+        s7_sb = st.text_area(
+            "Subject Student Alert Body",
+            value=st.session_state.subject_student_body_template,
+            height=115,
+            key=f"slot7_sb_{active_cls['id']}",
+        )
+        s7_ps = st.text_input(
+            "Subject Parent Alert Subject",
+            value=st.session_state.subject_parent_subject_template,
+            key=f"slot7_ps_{active_cls['id']}",
+            disabled=not inc_par_s7,
+        )
+        s7_pb = st.text_area(
+            "Subject Parent Alert Body",
+            value=st.session_state.subject_parent_body_template,
+            height=115,
+            key=f"slot7_pb_{active_cls['id']}",
+            disabled=not inc_par_s7,
+        )
+
+        sa1, sa2 = st.columns(2)
+        with sa1:
+          if st.button(
+              "Save Subject Alert Templates",
+              key=f"slot7_save_tpl_{active_cls['id']}",
+              use_container_width=True,
+          ):
+            st.session_state.subject_student_subject_template = s7_ss
+            st.session_state.subject_student_body_template = s7_sb
+            st.session_state.subject_parent_subject_template = s7_ps
+            st.session_state.subject_parent_body_template = s7_pb
+            save_persistent_data()
+            st.success("Subject alert templates saved!")
+        with sa2:
+          if st.button(
+              f"Send {cur_sel_subj} Alerts to {len(subj_defaulters_df)}"
+              " Defaulter(s)",
+              type="primary",
+              key=f"slot7_send_alerts_{active_cls['id']}",
+              use_container_width=True,
+          ):
+            st.session_state.subject_student_subject_template = s7_ss
+            st.session_state.subject_student_body_template = s7_sb
+            st.session_state.subject_parent_subject_template = s7_ps
+            st.session_state.subject_parent_body_template = s7_pb
+            with st.spinner(
+                f"Sending {cur_sel_subj} low-attendance alerts..."
+            ):
+              ok, fail, send_errs = dispatch_subject_defaulter_emails(
+                  defaulters_df=subj_defaulters_df,
+                  subject_name=cur_sel_subj,
+                  class_obj=active_cls,
+                  include_parent=bool(inc_par_s7),
+                  student_subj_tpl=s7_ss,
+                  student_body_tpl=s7_sb,
+                  parent_subj_tpl=s7_ps,
+                  parent_body_tpl=s7_pb,
+              )
+            st.success(f"Sent {ok} subject alert email(s), {fail} failed.")
+            for e in send_errs[:5]:
+              st.error(e)
+
+    with st.container(border=True):
+      st.subheader(
+          f"Upload Attendance Sheet for {cur_sel_subj} — {active_cls['name']}"
+      )
+      st.caption(
+          f"Upload a `.csv` or `.xlsx` sheet for **{cur_sel_subj}**. It"
+          f" matches the `{cur_sel_subj}` column if present, or uses the"
+          " chosen/last column."
+      )
+      subj_upload_files = st.file_uploader(
+          f"Subject Sheet Upload ({cur_sel_subj})",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"slot7_subj_file_uploader_{active_cls['id']}_{cur_sel_subj}",
+      )
+      col_pick_options = ["Auto-detect / Last Column"]
+      if subj_upload_files:
+        try:
+          first_f = subj_upload_files[0]
+          preview_df = load_spreadsheet_dataframe(first_f)
+          for c_name in preview_df.columns:
+            if c_name and c_name not in col_pick_options:
+              col_pick_options.append(c_name)
+        except Exception:
+          pass
+
+      chosen_subj_col = st.selectbox(
+          "Attendance Value Column in Uploaded Sheet",
+          options=col_pick_options,
+          key=f"slot7_subj_col_select_{active_cls['id']}_{cur_sel_subj}",
+      )
+
+      if st.button(
+          f"Upload & Refresh {cur_sel_subj} Defaulters"
+          f" ({len(subj_upload_files or [])} File(s))",
+          type="primary",
+          key=f"slot7_upload_subj_btn_{active_cls['id']}_{cur_sel_subj}",
+          disabled=(not subj_upload_files),
+          use_container_width=True,
+      ):
+        f_ok, st_ok, up_errs = process_subject_attendance_upload(
+            class_obj=active_cls,
+            subject_name=cur_sel_subj,
+            uploaded_files=list(subj_upload_files or []),
+            source_column_mode=chosen_subj_col,
+        )
+        for err_m in up_errs:
+          st.warning(err_m)
+        if st_ok > 0:
+          save_persistent_data()
+          st.session_state.last_banner_msg = (
+              f"[{active_cls['name']}] Updated {cur_sel_subj} attendance for"
+              f" {st_ok} student record(s) across {f_ok} file(s)."
+          )
+          st.rerun()
+        elif not up_errs:
+          st.warning(
+              "No valid student attendance rows found in uploaded file(s)."
+          )
+
+    with st.container(border=True):
+      st.subheader(
+          f"All Students in {cur_sel_subj} — {active_cls['name']}"
+      )
+      if not subj_summary_df.empty:
+        st.dataframe(
+            subj_summary_df[
+                [
+                    "roll_no",
+                    "name",
+                    "present_units",
+                    "total_units",
+                    "attendance",
+                    "shortfall",
+                    "recovery_classes",
+                    "status",
+                ]
+            ],
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "roll_no": "Roll No",
+                "name": "Student Name",
+                "present_units": st.column_config.NumberColumn(
+                    "Present", format="%.1f"
+                ),
+                "total_units": st.column_config.NumberColumn(
+                    "Total", format="%.1f"
+                ),
+                "attendance": st.column_config.NumberColumn(
+                    f"{cur_sel_subj} %", format="%.1f%%"
+                ),
+                "shortfall": st.column_config.NumberColumn(
+                    "Shortfall %", format="%.1f%%"
+                ),
+                "recovery_classes": st.column_config.NumberColumn(
+                    "Est. Classes Needed", format="%d"
+                ),
+                "status": "Status",
+            },
+        )
+      else:
+        st.info("No students in this class yet.")
 
 # ------------------------------------------
 # SLOT 05: TRACE EMAILS
