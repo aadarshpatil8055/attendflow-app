@@ -1,4 +1,6 @@
-import base64
+import py_compile
+
+code = '''import base64
 import hashlib
 import hmac
 import json
@@ -111,9 +113,9 @@ SLOTS_CONFIG = [
         "tag": "SUBJECT & TUT/TH/PR",
         "title": "Subject Performance & Defaulters",
         "summary": (
-            "Includes default Overall TUT/TH/PR entries and all uploaded"
-            " subject columns; clicking a subject icon opens that subject's"
-            " dedicated defaulter & upload subpage."
+            "Upload all subjects at once or per subject, store every detected"
+            " subject plus default Overall TUT/TH/PR entries, and open each"
+            " subject's dedicated subpage by pressing its icon."
         ),
         "points": [
             (
@@ -186,55 +188,55 @@ PERSONAL_PRESETS = {
     "General Notice": {
         "student_subject": "Class Notice ({class_name}) — {date}",
         "student_body": (
-            "Dear {name},\n\n"
+            "Dear {name},\\n\\n"
             "This is a notice for {class_name} (Roll No: {roll_no}) dated"
-            " {date}.\n\n"
+            " {date}.\\n\\n"
             "Please check your class updates and complete any pending"
-            " tasks.\n\n"
-            "Regards,\nClass Teacher"
+            " tasks.\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
         "parent_subject": "Parent Notice for {name} ({class_name}) — {date}",
         "parent_body": (
-            "Dear Parent of {name},\n\n"
+            "Dear Parent of {name},\\n\\n"
             "This is a notice regarding your ward {name} (Roll No: {roll_no})"
-            " in {class_name} dated {date}.\n\n"
-            "Regards,\nClass Teacher"
+            " in {class_name} dated {date}.\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
     },
     "Assignment / Lab Reminder": {
         "student_subject": "Submission Reminder: {class_name} ({date})",
         "student_body": (
-            "Dear {name},\n\n"
+            "Dear {name},\\n\\n"
             "Reminder for {class_name} (Roll No: {roll_no}) as of {date}: please"
-            " submit your pending assignment/lab record on time.\n\n"
-            "Regards,\nClass Teacher"
+            " submit your pending assignment/lab record on time.\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
         "parent_subject": (
             "Submission Update for {name} — {class_name} ({date})"
         ),
         "parent_body": (
-            "Dear Parent of {name},\n\n"
+            "Dear Parent of {name},\\n\\n"
             "Sharing a submission update for {name} (Roll No: {roll_no}) in"
-            " {class_name} as of {date}.\n\n"
-            "Regards,\nClass Teacher"
+            " {class_name} as of {date}.\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
     },
     "Parent-Teacher Meeting": {
         "student_subject": "PTM Information — {class_name} ({date})",
         "student_body": (
-            "Dear {name},\n\n"
+            "Dear {name},\\n\\n"
             "Please inform your parents about the upcoming Parent-Teacher"
-            " interaction for {class_name} (Roll No: {roll_no}).\n\n"
-            "Regards,\nClass Teacher"
+            " interaction for {class_name} (Roll No: {roll_no}).\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
         "parent_subject": (
             "Parent-Teacher Interaction for {name} ({class_name})"
         ),
         "parent_body": (
-            "Dear Parent of {name},\n\n"
+            "Dear Parent of {name},\\n\\n"
             "You are invited to connect regarding {name} (Roll No: {roll_no}) in"
-            " {class_name}.\n\n"
-            "Regards,\nClass Teacher"
+            " {class_name}.\\n\\n"
+            "Regards,\\nClass Teacher"
         ),
     },
 }
@@ -275,7 +277,7 @@ def _get_cipher_secret() -> bytes:
 def normalize_app_password(raw_pw: str | None) -> str:
   if not raw_pw:
     return ""
-  return re.sub(r"\s+", "", str(raw_pw)).strip()
+  return re.sub(r"\\s+", "", str(raw_pw)).strip()
 
 
 def is_valid_16char_app_password(raw_pw: str | None) -> bool:
@@ -375,19 +377,19 @@ def is_valid_email(val: str | None) -> bool:
   if not val:
     return False
   s = str(val).strip()
-  return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", s))
+  return bool(re.match(r"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", s))
 
 
 def normalize_phone_e164(raw_phone: str | None) -> str:
   if not raw_phone:
     return ""
-  s = re.sub(r"[^\d+]", "", str(raw_phone).strip())
+  s = re.sub(r"[^\\d+]", "", str(raw_phone).strip())
   if not s:
     return ""
   if s.startswith("+"):
-    digits = re.sub(r"\D", "", s)
+    digits = re.sub(r"\\D", "", s)
     return f"+{digits}" if len(digits) >= 8 else ""
-  digits = re.sub(r"\D", "", s)
+  digits = re.sub(r"\\D", "", s)
   if len(digits) == 10:
     return f"+91{digits}"
   if len(digits) > 10:
@@ -406,7 +408,7 @@ def format_circle_badge_text(label: str) -> str:
 
 
 def normalize_subject_name(raw_name: str | None) -> str:
-  cleaned = re.sub(r"\s+", " ", str(raw_name or "").strip())
+  cleaned = re.sub(r"\\s+", " ", str(raw_name or "").strip())
   if not cleaned:
     return ""
   for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
@@ -647,12 +649,12 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "body_template": str(
           raw.get("body_template")
           or (
-              "Dear Parent of {name},\n\n"
+              "Dear Parent of {name},\\n\\n"
               "This is to inform you that {name} (Roll No: {roll_no}) in"
               " {class_name} currently has {attendance}% overall attendance as"
-              " of {date}, which is below the required {threshold}% cutoff.\n\n"
-              "Please ensure regular attendance.\n\n"
-              "Regards,\nClass Teacher"
+              " of {date}, which is below the required {threshold}% cutoff.\\n\\n"
+              "Please ensure regular attendance.\\n\\n"
+              "Regards,\\nClass Teacher"
           )
       ),
       "student_subject_template": str(
@@ -662,12 +664,12 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "student_body_template": str(
           raw.get("student_body_template")
           or (
-              "Dear {name},\n\n"
+              "Dear {name},\\n\\n"
               "Your overall attendance in {class_name} (Roll No: {roll_no}) is"
               " currently {attendance}% as of {date}, which is below the"
-              " required {threshold}% limit.\n\n"
-              "Please attend classes regularly to recover your percentage.\n\n"
-              "Regards,\nClass Teacher"
+              " required {threshold}% limit.\\n\\n"
+              "Please attend classes regularly to recover your percentage.\\n\\n"
+              "Regards,\\nClass Teacher"
           )
       ),
       "subject_student_subject_template": str(
@@ -677,11 +679,11 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "subject_student_body_template": str(
           raw.get("subject_student_body_template")
           or (
-              "Dear {name},\n\n"
+              "Dear {name},\\n\\n"
               "Your attendance in {subject_name} for {class_name} (Roll No:"
               " {roll_no}) is {attendance}% as of {date}, below the"
-              " {threshold}% requirement.\n\n"
-              "Regards,\nClass Teacher"
+              " {threshold}% requirement.\\n\\n"
+              "Regards,\\nClass Teacher"
           )
       ),
       "subject_parent_subject_template": str(
@@ -691,11 +693,11 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "subject_parent_body_template": str(
           raw.get("subject_parent_body_template")
           or (
-              "Dear Parent of {name},\n\n"
+              "Dear Parent of {name},\\n\\n"
               "Your ward {name} (Roll No: {roll_no}) currently has"
               " {attendance}% attendance in {subject_name} ({class_name}) as"
-              " of {date}, below the {threshold}% cutoff.\n\n"
-              "Regards,\nClass Teacher"
+              " of {date}, below the {threshold}% cutoff.\\n\\n"
+              "Regards,\\nClass Teacher"
           )
       ),
       "auto_send_on_upload": bool(raw.get("auto_send_on_upload", True)),
@@ -862,7 +864,7 @@ def _list_all_stored_emails() -> list[str]:
 
 
 # ==========================================
-# SESSION STATE INITIALIZATION
+# SESSION STATE & NAVIGATION STACK
 # ==========================================
 def init_state() -> None:
   defaults = {
@@ -873,6 +875,7 @@ def init_state() -> None:
       "portal_lookup_email": "",
       "current_view": "hub",
       "slot7_subpage_open": False,
+      "nav_stack": [],
       "teacher_email": "",
       "teacher_app_password": "",
       "twilio_account_sid": "",
@@ -889,45 +892,45 @@ def init_state() -> None:
           " {threshold}%)"
       ),
       "body_template": (
-          "Dear Parent of {name},\n\n"
+          "Dear Parent of {name},\\n\\n"
           "This is to inform you that {name} (Roll No: {roll_no}) in"
           " {class_name} currently has {attendance}% overall attendance as of"
-          " {date}, which is below the required {threshold}% cutoff.\n\n"
-          "Please ensure regular attendance.\n\n"
-          "Regards,\nClass Teacher"
+          " {date}, which is below the required {threshold}% cutoff.\\n\\n"
+          "Please ensure regular attendance.\\n\\n"
+          "Regards,\\nClass Teacher"
       ),
       "student_subject_template": (
           "Attendance Warning: {name} ({class_name}) — {attendance}%"
           " (Cutoff {threshold}%)"
       ),
       "student_body_template": (
-          "Dear {name},\n\n"
+          "Dear {name},\\n\\n"
           "Your overall attendance in {class_name} (Roll No: {roll_no}) is"
           " currently {attendance}% as of {date}, which is below the"
-          " required {threshold}% limit.\n\n"
-          "Please attend classes regularly to recover your percentage.\n\n"
-          "Regards,\nClass Teacher"
+          " required {threshold}% limit.\\n\\n"
+          "Please attend classes regularly to recover your percentage.\\n\\n"
+          "Regards,\\nClass Teacher"
       ),
       "subject_student_subject_template": (
           "{subject_name} Attendance Alert: {name} ({class_name}) —"
           " {attendance}%"
       ),
       "subject_student_body_template": (
-          "Dear {name},\n\n"
+          "Dear {name},\\n\\n"
           "Your attendance in {subject_name} for {class_name} (Roll No:"
           " {roll_no}) is {attendance}% as of {date}, below the {threshold}%"
-          " requirement.\n\n"
-          "Regards,\nClass Teacher"
+          " requirement.\\n\\n"
+          "Regards,\\nClass Teacher"
       ),
       "subject_parent_subject_template": (
           "{subject_name} Alert for {name} ({class_name}) — {attendance}%"
       ),
       "subject_parent_body_template": (
-          "Dear Parent of {name},\n\n"
+          "Dear Parent of {name},\\n\\n"
           "Your ward {name} (Roll No: {roll_no}) currently has {attendance}%"
           " attendance in {subject_name} ({class_name}) as of {date}, below"
-          " the {threshold}% cutoff.\n\n"
-          "Regards,\nClass Teacher"
+          " the {threshold}% cutoff.\\n\\n"
+          "Regards,\\nClass Teacher"
       ),
       "auto_send_on_upload": True,
       "alert_include_student": True,
@@ -943,6 +946,45 @@ def init_state() -> None:
   for k, v in defaults.items():
     if k not in st.session_state:
       st.session_state[k] = v
+
+
+def push_nav_state() -> None:
+  snap = {
+      "current_view": st.session_state.get("current_view", "hub"),
+      "slot7_subpage_open": bool(
+          st.session_state.get("slot7_subpage_open", False)
+      ),
+      "slot7_selected_subject": str(
+          st.session_state.get("slot7_selected_subject") or ""
+      ),
+  }
+  stack = st.session_state.setdefault("nav_stack", [])
+  if not stack or stack[-1] != snap:
+    stack.append(snap)
+    if len(stack) > 30:
+      stack.pop(0)
+
+
+def go_one_step_back() -> None:
+  stack = st.session_state.get("nav_stack") or []
+  if stack:
+    prev = stack.pop()
+    st.session_state.current_view = prev.get("current_view", "hub")
+    st.session_state.slot7_subpage_open = bool(
+        prev.get("slot7_subpage_open", False)
+    )
+    st.session_state.slot7_selected_subject = str(
+        prev.get("slot7_selected_subject") or ""
+    )
+    return
+
+  if st.session_state.get("current_view") == "slot_7" and st.session_state.get(
+      "slot7_subpage_open"
+  ):
+    st.session_state.slot7_subpage_open = False
+  else:
+    st.session_state.current_view = "hub"
+    st.session_state.slot7_subpage_open = False
 
 
 def _apply_workspace_to_session(clean_email: str, ws: dict) -> None:
@@ -1102,6 +1144,7 @@ def logout_teacher_session() -> None:
   st.session_state.portal_active = False
   st.session_state.current_view = "hub"
   st.session_state.slot7_subpage_open = False
+  st.session_state.nav_stack = []
   st.session_state.teacher_app_password = ""
   st.session_state.loaded_email_key = ""
   st.session_state.last_banner_msg = ""
@@ -1557,8 +1600,8 @@ def execute_reminder_dispatch(
   stud_body_tpl = str(
       reminder_obj.get("student_body")
       or (
-          "Dear {name},\n\nReminder for {class_name} (Roll No: {roll_no}):"
-          " {title} on {reminder_date} at {reminder_time} IST.\n\nRegards,\nClass"
+          "Dear {name},\\n\\nReminder for {class_name} (Roll No: {roll_no}):"
+          " {title} on {reminder_date} at {reminder_time} IST.\\n\\nRegards,\\nClass"
           " Teacher"
       )
   )
@@ -1569,9 +1612,9 @@ def execute_reminder_dispatch(
   teach_body_tpl = str(
       reminder_obj.get("teacher_body")
       or (
-          "Hello Teacher,\n\nYour scheduled reminder '{title}' for"
+          "Hello Teacher,\\n\\nYour scheduled reminder '{title}' for"
           " {classes_summary} triggered at {reminder_date} {reminder_time}"
-          " IST.\nStudent reminders sent: {student_count}.\n\nRegards,\nAttendFlow"
+          " IST.\\nStudent reminders sent: {student_count}.\\n\\nRegards,\\nAttendFlow"
       )
   )
 
@@ -1764,7 +1807,7 @@ def parse_attendance_cell_value(val: object) -> tuple[bool, float, float, float]
     return False, 0.0, 0.0, 0.0
 
   frac_with_pct = re.match(
-      r"^\s*([+-]?\d+(?:\.\d+)?)\s*/\s*([+-]?\d+(?:\.\d+)?)\s*(?:\([^)]*\))?\s*%?\s*$",
+      r"^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*/\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(?:\\([^)]*\\))?\\s*%?\\s*$",
       s,
   )
   if frac_with_pct:
@@ -1775,7 +1818,7 @@ def parse_attendance_cell_value(val: object) -> tuple[bool, float, float, float]
       return True, pres, tot, pct
     return False, 0.0, 0.0, 0.0
 
-  pct_match = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*$", s)
+  pct_match = re.match(r"^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*%?\\s*$", s)
   if pct_match:
     num = float(pct_match.group(1))
     if 0.0 <= num <= 100.0:
@@ -1800,7 +1843,7 @@ def _find_attendance_header_row(raw_df: pd.DataFrame) -> int | None:
   max_scan = min(len(raw_df), 35)
   for r_idx in range(max_scan):
     row_vals = [
-        re.sub(r"\s+", " ", str(raw_df.iloc[r_idx, c_idx]).strip().lower())
+        re.sub(r"\\s+", " ", str(raw_df.iloc[r_idx, c_idx]).strip().lower())
         for c_idx in range(len(raw_df.columns))
         if pd.notna(raw_df.iloc[r_idx, c_idx])
     ]
@@ -1838,7 +1881,7 @@ def _build_effective_headers(
 ) -> list[str]:
   n_cols = len(raw_df.columns)
   base_headers = [
-      re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx, c]).strip())
+      re.sub(r"\\s+", " ", str(raw_df.iloc[hdr_idx, c]).strip())
       if pd.notna(raw_df.iloc[hdr_idx, c])
       else ""
       for c in range(n_cols)
@@ -1848,7 +1891,7 @@ def _build_effective_headers(
     active_parent = ""
     for c in range(n_cols):
       p_val = (
-          re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx - 1, c]).strip())
+          re.sub(r"\\s+", " ", str(raw_df.iloc[hdr_idx - 1, c]).strip())
           if pd.notna(raw_df.iloc[hdr_idx - 1, c])
           else ""
       )
@@ -3318,7 +3361,7 @@ def render_role_progress_portal(lookup_email: str, role: str) -> None:
       st.rerun()
   with top_c:
     if st.button(
-        "Back to Login",
+        "← Back to Login",
         key="portal_back_login_btn",
         type="primary",
         use_container_width=True,
@@ -3997,6 +4040,7 @@ if not st.session_state.logged_in:
               st.session_state.portal_active = False
               st.session_state.current_view = "hub"
               st.session_state.slot7_subpage_open = False
+              st.session_state.nav_stack = []
               save_persistent_data(clean_si_email)
               st.rerun()
 
@@ -4109,6 +4153,7 @@ if not st.session_state.logged_in:
               st.session_state.scheduled_reminders = []
               st.session_state.dispatch_history = []
               st.session_state.slot7_subpage_open = False
+              st.session_state.nav_stack = []
               st.session_state.loaded_email_key = clean_ca_email
               saved_ok = save_persistent_data(clean_ca_email)
               if db_connected and not saved_ok:
@@ -4192,6 +4237,7 @@ if not st.session_state.logged_in:
                 final_enc_pw
             )
             st.session_state.slot7_subpage_open = False
+            st.session_state.nav_stack = []
             st.session_state.loaded_email_key = clean_rp_email
             saved_ok = save_persistent_data(clean_rp_email)
             if db_connected and not saved_ok:
@@ -4378,6 +4424,7 @@ if st.session_state.current_view == "hub":
             key=f"open_{slot['id']}_btn",
             use_container_width=True,
         ):
+          push_nav_state()
           st.session_state.current_view = slot["id"]
           if slot["id"] == "slot_7":
             st.session_state.slot7_subpage_open = False
@@ -4417,17 +4464,23 @@ st.markdown(
 )
 
 nav_cols = st.columns(
-    [1.05, 0.66, 0.66, 0.66, 0.66, 0.66, 0.66, 0.66, 0.78, 0.78],
+    [0.85, 0.95, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.72, 0.72],
     gap="small",
 )
 with nav_cols[0]:
+  if st.button("← Back", key="sp_nav_back", use_container_width=True):
+    go_one_step_back()
+    st.rerun()
+
+with nav_cols[1]:
   if st.button("All Slots", key="sp_nav_hub", use_container_width=True):
+    push_nav_state()
     st.session_state.current_view = "hub"
     st.session_state.slot7_subpage_open = False
     st.rerun()
 
 for idx, slot_item in enumerate(SLOTS_CONFIG):
-  with nav_cols[idx + 1]:
+  with nav_cols[idx + 2]:
     is_here = st.session_state.current_view == slot_item["id"]
     if st.button(
         f"S{slot_item['step']}",
@@ -4436,12 +4489,14 @@ for idx, slot_item in enumerate(SLOTS_CONFIG):
         type="primary" if is_here else "secondary",
         use_container_width=True,
     ):
+      if not is_here:
+        push_nav_state()
       st.session_state.current_view = slot_item["id"]
       if slot_item["id"] == "slot_7":
         st.session_state.slot7_subpage_open = False
       st.rerun()
 
-with nav_cols[8]:
+with nav_cols[9]:
   if st.button("Clear %", key="sp_clear_pct_btn", use_container_width=True):
     if (
         st.session_state.current_view == "slot_7"
@@ -4455,7 +4510,7 @@ with nav_cols[8]:
       clear_active_class_percentages()
     st.rerun()
 
-with nav_cols[9]:
+with nav_cols[10]:
   if st.button("Logout", key="sp_logout_btn", use_container_width=True):
     logout_teacher_session()
     st.rerun()
@@ -5068,9 +5123,9 @@ elif st.session_state.current_view == "slot_6":
     rem_stud_body = st.text_area(
         "Student Reminder Email Body",
         value=(
-            "Dear {name},\n\nThis is a reminder for {class_name} (Roll No:"
+            "Dear {name},\\n\\nThis is a reminder for {class_name} (Roll No:"
             " {roll_no}) regarding {title} scheduled on {reminder_date} at"
-            " {reminder_time} IST.\n\nRegards,\nClass Teacher"
+            " {reminder_time} IST.\\n\\nRegards,\\nClass Teacher"
         ),
         height=130,
         key="rem_new_stud_body",
@@ -5083,10 +5138,10 @@ elif st.session_state.current_view == "slot_6":
     rem_teach_body = st.text_area(
         "Teacher Notification Email Body",
         value=(
-            "Hello Teacher,\n\nYour scheduled reminder '{title}' for"
+            "Hello Teacher,\\n\\nYour scheduled reminder '{title}' for"
             " {classes_summary} is now due ({reminder_date} {reminder_time}"
-            " IST).\nReminder emails were sent to {student_count}"
-            " student(s).\n\nRegards,\nAttendFlow Studio"
+            " IST).\\nReminder emails were sent to {student_count}"
+            " student(s).\\n\\nRegards,\\nAttendFlow Studio"
         ),
         height=120,
         key="rem_new_teach_body",
@@ -5267,6 +5322,48 @@ elif st.session_state.current_view == "slot_7":
 
   if not subpage_open:
     with st.container(border=True):
+      st.subheader(
+          f"Upload Total Subjects Attendance Sheet — {active_cls['name']}"
+      )
+      st.caption(
+          "Upload one `.csv` or `.xlsx` file containing **all subjects** (plus"
+          " `Overall TUT Att.`, `Overall TH Att.`, `Overall PR Att.`). Every"
+          " detected subject column will be stored and its icon below updated"
+          " immediately."
+      )
+      all_subj_files = st.file_uploader(
+          "Upload Total Subjects Sheet(s) (.csv / .xlsx)",
+          type=["csv", "xlsx"],
+          accept_multiple_files=True,
+          key=f"slot7_total_subjects_uploader_{active_cls['id']}",
+      )
+      if st.button(
+          f"Process Total Subjects Sheet ({len(all_subj_files or [])} File(s))",
+          type="primary",
+          key=f"slot7_process_total_subjects_btn_{active_cls['id']}",
+          disabled=(not all_subj_files),
+          use_container_width=True,
+      ):
+        f_ok, st_ok, up_errs = process_uploaded_attendance_files(
+            active_cls, list(all_subj_files or [])
+        )
+        for err_m in up_errs:
+          st.warning(err_m)
+        if st_ok > 0:
+          save_persistent_data()
+          st.session_state.last_banner_msg = (
+              f"[{active_cls['name']}] Processed {f_ok} total-subjects file(s)"
+              f" and updated {st_ok} student record(s) across all detected"
+              " subjects."
+          )
+          st.rerun()
+        elif not up_errs:
+          st.warning(
+              "No valid attendance rows found in the uploaded total-subjects"
+              " file(s)."
+          )
+
+    with st.container(border=True):
       st.subheader(f"Subject Icons — {active_cls['name']}")
       st.caption(
           "Press any **Subject Icon / Button** below to open that subject's"
@@ -5307,6 +5404,7 @@ elif st.session_state.current_view == "slot_7":
                   type="primary",
                   use_container_width=True,
               ):
+                push_nav_state()
                 st.session_state.slot7_selected_subject = subj_lbl
                 st.session_state.slot7_subpage_open = True
                 save_persistent_data()
@@ -5372,12 +5470,12 @@ elif st.session_state.current_view == "slot_7":
       back_c1, back_c2 = st.columns([1.2, 2.8], vertical_alignment="center")
       with back_c1:
         if st.button(
-            "← Back to Subject Icons",
+            "← Back",
             type="primary",
             key=f"slot7_back_icons_btn_{active_cls['id']}",
             use_container_width=True,
         ):
-          st.session_state.slot7_subpage_open = False
+          go_one_step_back()
           st.rerun()
       with back_c2:
         st.markdown(
@@ -6051,3 +6149,11 @@ elif st.session_state.current_view == "slot_3":
           st.success(f"Sent {ok} alert email(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
+'''
+
+with open("app.py", "w", encoding="utf-8") as f:
+    f.write(code)
+
+py_compile.compile("app.py", doraise=True)
+print("COMPILED SUCCESSFULLY, lines:", len(code.splitlines()))
+
