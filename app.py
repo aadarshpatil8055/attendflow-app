@@ -1,6 +1,4 @@
-import py_compile
-
-code = '''import base64
+import base64
 import hashlib
 import hmac
 import json
@@ -188,55 +186,55 @@ PERSONAL_PRESETS = {
     "General Notice": {
         "student_subject": "Class Notice ({class_name}) — {date}",
         "student_body": (
-            "Dear {name},\\n\\n"
+            "Dear {name},\n\n"
             "This is a notice for {class_name} (Roll No: {roll_no}) dated"
-            " {date}.\\n\\n"
+            " {date}.\n\n"
             "Please check your class updates and complete any pending"
-            " tasks.\\n\\n"
-            "Regards,\\nClass Teacher"
+            " tasks.\n\n"
+            "Regards,\nClass Teacher"
         ),
         "parent_subject": "Parent Notice for {name} ({class_name}) — {date}",
         "parent_body": (
-            "Dear Parent of {name},\\n\\n"
+            "Dear Parent of {name},\n\n"
             "This is a notice regarding your ward {name} (Roll No: {roll_no})"
-            " in {class_name} dated {date}.\\n\\n"
-            "Regards,\\nClass Teacher"
+            " in {class_name} dated {date}.\n\n"
+            "Regards,\nClass Teacher"
         ),
     },
     "Assignment / Lab Reminder": {
         "student_subject": "Submission Reminder: {class_name} ({date})",
         "student_body": (
-            "Dear {name},\\n\\n"
+            "Dear {name},\n\n"
             "Reminder for {class_name} (Roll No: {roll_no}) as of {date}: please"
-            " submit your pending assignment/lab record on time.\\n\\n"
-            "Regards,\\nClass Teacher"
+            " submit your pending assignment/lab record on time.\n\n"
+            "Regards,\nClass Teacher"
         ),
         "parent_subject": (
             "Submission Update for {name} — {class_name} ({date})"
         ),
         "parent_body": (
-            "Dear Parent of {name},\\n\\n"
+            "Dear Parent of {name},\n\n"
             "Sharing a submission update for {name} (Roll No: {roll_no}) in"
-            " {class_name} as of {date}.\\n\\n"
-            "Regards,\\nClass Teacher"
+            " {class_name} as of {date}.\n\n"
+            "Regards,\nClass Teacher"
         ),
     },
     "Parent-Teacher Meeting": {
         "student_subject": "PTM Information — {class_name} ({date})",
         "student_body": (
-            "Dear {name},\\n\\n"
+            "Dear {name},\n\n"
             "Please inform your parents about the upcoming Parent-Teacher"
-            " interaction for {class_name} (Roll No: {roll_no}).\\n\\n"
-            "Regards,\\nClass Teacher"
+            " interaction for {class_name} (Roll No: {roll_no}).\n\n"
+            "Regards,\nClass Teacher"
         ),
         "parent_subject": (
             "Parent-Teacher Interaction for {name} ({class_name})"
         ),
         "parent_body": (
-            "Dear Parent of {name},\\n\\n"
+            "Dear Parent of {name},\n\n"
             "You are invited to connect regarding {name} (Roll No: {roll_no}) in"
-            " {class_name}.\\n\\n"
-            "Regards,\\nClass Teacher"
+            " {class_name}.\n\n"
+            "Regards,\nClass Teacher"
         ),
     },
 }
@@ -277,7 +275,7 @@ def _get_cipher_secret() -> bytes:
 def normalize_app_password(raw_pw: str | None) -> str:
   if not raw_pw:
     return ""
-  return re.sub(r"\\s+", "", str(raw_pw)).strip()
+  return re.sub(r"\s+", "", str(raw_pw)).strip()
 
 
 def is_valid_16char_app_password(raw_pw: str | None) -> bool:
@@ -377,19 +375,19 @@ def is_valid_email(val: str | None) -> bool:
   if not val:
     return False
   s = str(val).strip()
-  return bool(re.match(r"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", s))
+  return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", s))
 
 
 def normalize_phone_e164(raw_phone: str | None) -> str:
   if not raw_phone:
     return ""
-  s = re.sub(r"[^\\d+]", "", str(raw_phone).strip())
+  s = re.sub(r"[^\d+]", "", str(raw_phone).strip())
   if not s:
     return ""
   if s.startswith("+"):
-    digits = re.sub(r"\\D", "", s)
+    digits = re.sub(r"\D", "", s)
     return f"+{digits}" if len(digits) >= 8 else ""
-  digits = re.sub(r"\\D", "", s)
+  digits = re.sub(r"\D", "", s)
   if len(digits) == 10:
     return f"+91{digits}"
   if len(digits) > 10:
@@ -408,7 +406,7 @@ def format_circle_badge_text(label: str) -> str:
 
 
 def normalize_subject_name(raw_name: str | None) -> str:
-  cleaned = re.sub(r"\\s+", " ", str(raw_name or "").strip())
+  cleaned = re.sub(r"\s+", " ", str(raw_name or "").strip())
   if not cleaned:
     return ""
   for def_col in DEFAULT_OVERALL_BREAKDOWN_COLS:
@@ -649,12 +647,12 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "body_template": str(
           raw.get("body_template")
           or (
-              "Dear Parent of {name},\\n\\n"
+              "Dear Parent of {name},\n\n"
               "This is to inform you that {name} (Roll No: {roll_no}) in"
               " {class_name} currently has {attendance}% overall attendance as"
-              " of {date}, which is below the required {threshold}% cutoff.\\n\\n"
-              "Please ensure regular attendance.\\n\\n"
-              "Regards,\\nClass Teacher"
+              " of {date}, which is below the required {threshold}% cutoff.\n\n"
+              "Please ensure regular attendance.\n\n"
+              "Regards,\nClass Teacher"
           )
       ),
       "student_subject_template": str(
@@ -664,12 +662,12 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "student_body_template": str(
           raw.get("student_body_template")
           or (
-              "Dear {name},\\n\\n"
+              "Dear {name},\n\n"
               "Your overall attendance in {class_name} (Roll No: {roll_no}) is"
               " currently {attendance}% as of {date}, which is below the"
-              " required {threshold}% limit.\\n\\n"
-              "Please attend classes regularly to recover your percentage.\\n\\n"
-              "Regards,\\nClass Teacher"
+              " required {threshold}% limit.\n\n"
+              "Please attend classes regularly to recover your percentage.\n\n"
+              "Regards,\nClass Teacher"
           )
       ),
       "subject_student_subject_template": str(
@@ -679,11 +677,11 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "subject_student_body_template": str(
           raw.get("subject_student_body_template")
           or (
-              "Dear {name},\\n\\n"
+              "Dear {name},\n\n"
               "Your attendance in {subject_name} for {class_name} (Roll No:"
               " {roll_no}) is {attendance}% as of {date}, below the"
-              " {threshold}% requirement.\\n\\n"
-              "Regards,\\nClass Teacher"
+              " {threshold}% requirement.\n\n"
+              "Regards,\nClass Teacher"
           )
       ),
       "subject_parent_subject_template": str(
@@ -693,11 +691,11 @@ def _normalize_workspace_payload(email_key: str, raw: dict) -> dict:
       "subject_parent_body_template": str(
           raw.get("subject_parent_body_template")
           or (
-              "Dear Parent of {name},\\n\\n"
+              "Dear Parent of {name},\n\n"
               "Your ward {name} (Roll No: {roll_no}) currently has"
               " {attendance}% attendance in {subject_name} ({class_name}) as"
-              " of {date}, below the {threshold}% cutoff.\\n\\n"
-              "Regards,\\nClass Teacher"
+              " of {date}, below the {threshold}% cutoff.\n\n"
+              "Regards,\nClass Teacher"
           )
       ),
       "auto_send_on_upload": bool(raw.get("auto_send_on_upload", True)),
@@ -892,45 +890,45 @@ def init_state() -> None:
           " {threshold}%)"
       ),
       "body_template": (
-          "Dear Parent of {name},\\n\\n"
+          "Dear Parent of {name},\n\n"
           "This is to inform you that {name} (Roll No: {roll_no}) in"
           " {class_name} currently has {attendance}% overall attendance as of"
-          " {date}, which is below the required {threshold}% cutoff.\\n\\n"
-          "Please ensure regular attendance.\\n\\n"
-          "Regards,\\nClass Teacher"
+          " {date}, which is below the required {threshold}% cutoff.\n\n"
+          "Please ensure regular attendance.\n\n"
+          "Regards,\nClass Teacher"
       ),
       "student_subject_template": (
           "Attendance Warning: {name} ({class_name}) — {attendance}%"
           " (Cutoff {threshold}%)"
       ),
       "student_body_template": (
-          "Dear {name},\\n\\n"
+          "Dear {name},\n\n"
           "Your overall attendance in {class_name} (Roll No: {roll_no}) is"
           " currently {attendance}% as of {date}, which is below the"
-          " required {threshold}% limit.\\n\\n"
-          "Please attend classes regularly to recover your percentage.\\n\\n"
-          "Regards,\\nClass Teacher"
+          " required {threshold}% limit.\n\n"
+          "Please attend classes regularly to recover your percentage.\n\n"
+          "Regards,\nClass Teacher"
       ),
       "subject_student_subject_template": (
           "{subject_name} Attendance Alert: {name} ({class_name}) —"
           " {attendance}%"
       ),
       "subject_student_body_template": (
-          "Dear {name},\\n\\n"
+          "Dear {name},\n\n"
           "Your attendance in {subject_name} for {class_name} (Roll No:"
           " {roll_no}) is {attendance}% as of {date}, below the {threshold}%"
-          " requirement.\\n\\n"
-          "Regards,\\nClass Teacher"
+          " requirement.\n\n"
+          "Regards,\nClass Teacher"
       ),
       "subject_parent_subject_template": (
           "{subject_name} Alert for {name} ({class_name}) — {attendance}%"
       ),
       "subject_parent_body_template": (
-          "Dear Parent of {name},\\n\\n"
+          "Dear Parent of {name},\n\n"
           "Your ward {name} (Roll No: {roll_no}) currently has {attendance}%"
           " attendance in {subject_name} ({class_name}) as of {date}, below"
-          " the {threshold}% cutoff.\\n\\n"
-          "Regards,\\nClass Teacher"
+          " the {threshold}% cutoff.\n\n"
+          "Regards,\nClass Teacher"
       ),
       "auto_send_on_upload": True,
       "alert_include_student": True,
@@ -946,6 +944,23 @@ def init_state() -> None:
   for k, v in defaults.items():
     if k not in st.session_state:
       st.session_state[k] = v
+
+
+def _handle_banner_query_actions() -> None:
+  action = str(st.query_params.get("af_action") or "").strip()
+  if not action:
+    return
+  try:
+    del st.query_params["af_action"]
+  except Exception:
+    pass
+  if action == "back":
+    go_one_step_back()
+    st.rerun()
+  elif action == "logout":
+    logout_teacher_session()
+    st.rerun()
+
 
 
 def push_nav_state() -> None:
@@ -1600,8 +1615,8 @@ def execute_reminder_dispatch(
   stud_body_tpl = str(
       reminder_obj.get("student_body")
       or (
-          "Dear {name},\\n\\nReminder for {class_name} (Roll No: {roll_no}):"
-          " {title} on {reminder_date} at {reminder_time} IST.\\n\\nRegards,\\nClass"
+          "Dear {name},\n\nReminder for {class_name} (Roll No: {roll_no}):"
+          " {title} on {reminder_date} at {reminder_time} IST.\n\nRegards,\nClass"
           " Teacher"
       )
   )
@@ -1612,9 +1627,9 @@ def execute_reminder_dispatch(
   teach_body_tpl = str(
       reminder_obj.get("teacher_body")
       or (
-          "Hello Teacher,\\n\\nYour scheduled reminder '{title}' for"
+          "Hello Teacher,\n\nYour scheduled reminder '{title}' for"
           " {classes_summary} triggered at {reminder_date} {reminder_time}"
-          " IST.\\nStudent reminders sent: {student_count}.\\n\\nRegards,\\nAttendFlow"
+          " IST.\nStudent reminders sent: {student_count}.\n\nRegards,\nAttendFlow"
       )
   )
 
@@ -1807,7 +1822,7 @@ def parse_attendance_cell_value(val: object) -> tuple[bool, float, float, float]
     return False, 0.0, 0.0, 0.0
 
   frac_with_pct = re.match(
-      r"^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*/\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(?:\\([^)]*\\))?\\s*%?\\s*$",
+      r"^\s*([+-]?\d+(?:\.\d+)?)\s*/\s*([+-]?\d+(?:\.\d+)?)\s*(?:\([^)]*\))?\s*%?\s*$",
       s,
   )
   if frac_with_pct:
@@ -1818,7 +1833,7 @@ def parse_attendance_cell_value(val: object) -> tuple[bool, float, float, float]
       return True, pres, tot, pct
     return False, 0.0, 0.0, 0.0
 
-  pct_match = re.match(r"^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*%?\\s*$", s)
+  pct_match = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*$", s)
   if pct_match:
     num = float(pct_match.group(1))
     if 0.0 <= num <= 100.0:
@@ -1843,7 +1858,7 @@ def _find_attendance_header_row(raw_df: pd.DataFrame) -> int | None:
   max_scan = min(len(raw_df), 35)
   for r_idx in range(max_scan):
     row_vals = [
-        re.sub(r"\\s+", " ", str(raw_df.iloc[r_idx, c_idx]).strip().lower())
+        re.sub(r"\s+", " ", str(raw_df.iloc[r_idx, c_idx]).strip().lower())
         for c_idx in range(len(raw_df.columns))
         if pd.notna(raw_df.iloc[r_idx, c_idx])
     ]
@@ -1881,7 +1896,7 @@ def _build_effective_headers(
 ) -> list[str]:
   n_cols = len(raw_df.columns)
   base_headers = [
-      re.sub(r"\\s+", " ", str(raw_df.iloc[hdr_idx, c]).strip())
+      re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx, c]).strip())
       if pd.notna(raw_df.iloc[hdr_idx, c])
       else ""
       for c in range(n_cols)
@@ -1891,7 +1906,7 @@ def _build_effective_headers(
     active_parent = ""
     for c in range(n_cols):
       p_val = (
-          re.sub(r"\\s+", " ", str(raw_df.iloc[hdr_idx - 1, c]).strip())
+          re.sub(r"\s+", " ", str(raw_df.iloc[hdr_idx - 1, c]).strip())
           if pd.notna(raw_df.iloc[hdr_idx - 1, c])
           else ""
       )
@@ -3745,6 +3760,41 @@ st.markdown(
         font-weight: 600;
         color: #ffffff;
     }
+    .studio-banner-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+    }
+    .studio-banner-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.42rem 0.9rem;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-decoration: none !important;
+        color: #ffffff !important;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        transition: all 0.16s ease;
+        cursor: pointer;
+    }
+    .studio-banner-btn:hover {
+        background: rgba(255, 255, 255, 0.24);
+        border-color: rgba(255, 255, 255, 0.45);
+        transform: translateY(-1px);
+    }
+    .studio-banner-btn.logout-btn {
+        background: rgba(254, 242, 242, 0.16);
+        border-color: rgba(254, 202, 202, 0.45);
+        color: #fef2f2 !important;
+    }
+    .studio-banner-btn.logout-btn:hover {
+        background: rgba(220, 38, 38, 0.35);
+        border-color: #fca5a5;
+    }
 
     .module-row-compact {
         display: flex;
@@ -3894,6 +3944,7 @@ st.markdown(
 )
 
 init_state()
+_handle_banner_query_actions()
 
 # ==========================================
 # PAGE 1: LOGIN, SETUP, STUDENT LOGIN & PARENT LOGIN
@@ -4345,7 +4396,11 @@ if st.session_state.current_view == "hub":
                   <h1 class="studio-title">Workspace Slots</h1>
                   <p class="studio-sub">Signed in as <strong>{st.session_state.teacher_email}</strong> • Active Class: <strong>{active_cls['name']}</strong> ({len(st.session_state.classes)} total classes) • Timezone: <strong>IST (Asia/Kolkata)</strong></p>
               </div>
-              <span class="studio-badge">Alert Limit: &lt; {class_threshold}%</span>
+              <div class="studio-banner-actions">
+                  <a class="studio-banner-btn" href="?af_action=back" target="_self">← Back</a>
+                  <span class="studio-badge">Alert Limit: &lt; {class_threshold}%</span>
+                  <a class="studio-banner-btn logout-btn" href="?af_action=logout" target="_self">Logout</a>
+              </div>
           </div>
       </div>
       """,
@@ -4456,7 +4511,11 @@ st.markdown(
                 <div class="studio-brand">{active_cls['name']} • SLOT {active_slot_meta['step']} • {active_slot_meta['circle_label']}{subpage_title_extra}</div>
                 <h1 class="studio-title">{active_slot_meta['title']}</h1>
             </div>
-            <span class="studio-badge">{active_cls['name']} • Limit &lt; {class_threshold}%</span>
+            <div class="studio-banner-actions">
+                <a class="studio-banner-btn" href="?af_action=back" target="_self">← Back</a>
+                <span class="studio-badge">{active_cls['name']} • Limit &lt; {class_threshold}%</span>
+                <a class="studio-banner-btn logout-btn" href="?af_action=logout" target="_self">Logout</a>
+            </div>
         </div>
     </div>
     """,
@@ -5123,9 +5182,9 @@ elif st.session_state.current_view == "slot_6":
     rem_stud_body = st.text_area(
         "Student Reminder Email Body",
         value=(
-            "Dear {name},\\n\\nThis is a reminder for {class_name} (Roll No:"
+            "Dear {name},\n\nThis is a reminder for {class_name} (Roll No:"
             " {roll_no}) regarding {title} scheduled on {reminder_date} at"
-            " {reminder_time} IST.\\n\\nRegards,\\nClass Teacher"
+            " {reminder_time} IST.\n\nRegards,\nClass Teacher"
         ),
         height=130,
         key="rem_new_stud_body",
@@ -5138,10 +5197,10 @@ elif st.session_state.current_view == "slot_6":
     rem_teach_body = st.text_area(
         "Teacher Notification Email Body",
         value=(
-            "Hello Teacher,\\n\\nYour scheduled reminder '{title}' for"
+            "Hello Teacher,\n\nYour scheduled reminder '{title}' for"
             " {classes_summary} is now due ({reminder_date} {reminder_time}"
-            " IST).\\nReminder emails were sent to {student_count}"
-            " student(s).\\n\\nRegards,\\nAttendFlow Studio"
+            " IST).\nReminder emails were sent to {student_count}"
+            " student(s).\n\nRegards,\nAttendFlow Studio"
         ),
         height=120,
         key="rem_new_teach_body",
@@ -6149,11 +6208,3 @@ elif st.session_state.current_view == "slot_3":
           st.success(f"Sent {ok} alert email(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
-'''
-
-with open("app.py", "w", encoding="utf-8") as f:
-    f.write(code)
-
-py_compile.compile("app.py", doraise=True)
-print("COMPILED SUCCESSFULLY, lines:", len(code.splitlines()))
-
