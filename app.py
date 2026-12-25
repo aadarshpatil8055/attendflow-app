@@ -962,7 +962,6 @@ def _handle_banner_query_actions() -> None:
     st.rerun()
 
 
-
 def push_nav_state() -> None:
   snap = {
       "current_view": st.session_state.get("current_view", "hub"),
