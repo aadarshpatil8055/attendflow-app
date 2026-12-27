@@ -4622,21 +4622,12 @@ if st.session_state.current_view == "slot_1":
         " the **Subject slot (Slot 04)**."
     )
 
-    up_c1, up_c2 = st.columns(2, gap="large")
-    with up_c1:
-      marked_batch_files = st.file_uploader(
-          "Attendance Upload Box A (Division / Primary Sheet)",
-          type=["csv", "xlsx"],
-          accept_multiple_files=True,
-          key=f"marked_att_box_a_{active_cls['id']}",
-      )
-    with up_c2:
-      marked_extra_files = st.file_uploader(
-          "Attendance Upload Box B (Additional Sheets)",
-          type=["csv", "xlsx"],
-          accept_multiple_files=True,
-          key=f"marked_att_box_b_{active_cls['id']}",
-      )
+    attendance_email_files = st.file_uploader(
+        "Upload Attendance Sheet for Email Alerts (.csv / .xlsx)",
+        type=["csv", "xlsx"],
+        accept_multiple_files=True,
+        key=f"marked_att_email_uploader_{active_cls['id']}",
+    )
 
     opt_c1, opt_c2 = st.columns(2)
     with opt_c1:
@@ -4661,9 +4652,7 @@ if st.session_state.current_view == "slot_1":
         save_persistent_data()
         st.rerun()
 
-    combined_marked_files = list(marked_batch_files or []) + list(
-        marked_extra_files or []
-    )
+    combined_marked_files = list(attendance_email_files or [])
 
     if st.button(
         f"Process Attendance & Send Overall Alerts ({len(combined_marked_files)}"
@@ -6207,3 +6196,4 @@ elif st.session_state.current_view == "slot_3":
           st.success(f"Sent {ok} alert email(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
+```[cite: 6]
