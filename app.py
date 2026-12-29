@@ -6196,4 +6196,3 @@ elif st.session_state.current_view == "slot_3":
           st.success(f"Sent {ok} alert email(s), {fail} failed.")
           for s_err in send_errs[:5]:
             st.error(s_err)
-```[cite: 6]
